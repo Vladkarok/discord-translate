@@ -86,8 +86,8 @@ session: <path>`. If the actual latest session changed before
   `cd "$(git rev-parse --show-toplevel)" && …` — the static permission
   matcher cannot evaluate `$(...)` and the prompt will fire on every
   call.
-- If you are Codex CLI, read `.codex/notes.md` during `start session`.
-- If you are Claude Code, read `CLAUDE.md` during `start session`.
+- Codex CLI reads `.codex/notes.md` during `start session`.
+- Claude Code reads `CLAUDE.md` during `start session`.
 
 ## Doc index (project-specific)
 

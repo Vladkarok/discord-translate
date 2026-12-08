@@ -32,8 +32,8 @@ Restore context from the repository before doing any code work.
 
 1. Read `AGENTS.md`.
 2. Read `docs/agent/PROTOCOL.md` (this file).
-3. If you are Claude Code: read `CLAUDE.md`.
-   If you are Codex CLI: read `.codex/notes.md`.
+3. Claude Code reads `CLAUDE.md`.
+   Codex CLI reads `.codex/notes.md`.
 4. Read `docs/agent/STATE.md`.
 5. Find the latest session file:
    ```bash

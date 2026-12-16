@@ -193,4 +193,4 @@ advisory only. Session verbs: `start session`, `checkpoint`,
 
 ## License
 
-Personal project. No license granted.
+[MIT](LICENSE)

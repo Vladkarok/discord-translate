@@ -71,3 +71,12 @@ Entry format:
   test suite, 66 vitest cases, CI gates on npm test (727a53e).
 - Decision: version 1.0.0; src/languages.ts single source of truth.
 - see: docs/agent/sessions/2026-06-12-001455-claude-code-review-fixes-tests.md
+
+## 2026-12-17 00:03 claude dependency-refresh
+
+- Dependency refresh: 44 Dependabot alerts cleared with patch/minor
+  bumps (PR #2, rebase merge, `c71f6dc` + `6c48496`); prod on `:6c48496`,
+  0 open alerts, owner confirmed live translate.
+- Decision: majors (Node 22, eslint 9, GitHub Actions) deferred to
+  separate PRs; PR #1 superseded and closed.
+- see: docs/agent/sessions/2026-12-17-000305-claude-dependency-refresh.md

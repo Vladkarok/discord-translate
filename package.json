@@ -2,7 +2,7 @@
   "name": "discord-translate",
   "version": "1.0.0",
   "private": true,
-  "description": "Personal Discord translation bot (DeepL Free, ephemeral message-context translate)",
+  "description": "Personal Discord translation bot (Google Cloud Translation v2, ephemeral message-context translate)",
   "license": "MIT",
   "type": "module",
   "engines": {

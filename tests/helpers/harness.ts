@@ -8,7 +8,7 @@
  * settles them, so a test can choose any ordering or failure.
  */
 import Database from 'better-sqlite3';
-import { InteractionContextType, type Interaction } from 'discord.js';
+import { Collection, InteractionContextType, type Interaction } from 'discord.js';
 import type { Config } from '../../src/config.js';
 import {
   createTranslationCacheRepository,
@@ -323,7 +323,12 @@ export const createHarness = (options: HarnessOptions = {}) => {
         {
           commandName: 'Translate',
           commandType: 3,
-          targetMessage: { id: '900000000000000001', content: 'bonjour', ...input.message },
+          targetMessage: {
+            id: '900000000000000001',
+            content: 'bonjour',
+            messageSnapshots: new Collection(),
+            ...input.message,
+          },
         },
         input,
         screen,

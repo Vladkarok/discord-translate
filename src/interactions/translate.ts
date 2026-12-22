@@ -74,19 +74,21 @@ export const handleTranslate = async (
   }
 
   const target = interaction.targetMessage;
+  // A forwarded message carries its text in a snapshot, not in `content`.
+  const text = target.content || target.messageSnapshots.first()?.content || '';
   const targetLang = resolveInitialTarget(interaction, deps);
 
   log('info', 'translate.invoked', {
     userId: interaction.user.id,
     role: access.role,
     targetMessageId: target.id,
-    charCount: target.content.length,
+    charCount: text.length,
     targetLang,
     context: interaction.context,
   });
 
   const outcome = await deps.translateService({
-    text: target.content,
+    text,
     sourceLanguage: 'auto',
     targetLanguage: targetLang,
   });
@@ -99,7 +101,7 @@ export const handleTranslate = async (
 
   const { id: sessionId } = deps.sessions.create({
     userId: interaction.user.id,
-    originalText: target.content,
+    originalText: text,
     currentSource: 'auto',
     currentTarget: targetLang,
     lastDetectedSource: outcome.sourceLanguage,

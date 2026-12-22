@@ -77,6 +77,32 @@ describe('translate service', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it.each([
+    ['a link', 'https://example.com/a'],
+    ['mentions and custom emoji', '<@123> <#45> <:wave:111>'],
+    ['code', '```ts\nconst a = 1;\n```'],
+    ['emoji, digits and punctuation', '👍🏽 100% — 12:30!'],
+    ['a literal placeholder token', '⟦7⟧'],
+  ])('skips the provider and the quota for %s', async (_name, text) => {
+    const { provider, calls } = echoProvider();
+    const outcome = await buildService(provider)({ text, targetLanguage: 'en' });
+    expect(outcome).toEqual({
+      ok: false,
+      kind: 'nothing_to_translate',
+      message: 'There is nothing to translate here.',
+    });
+    expect(calls).toHaveLength(0);
+    expect(createProviderUsageRepository(db).get('fake')?.characters_used).toBe(0);
+  });
+
+  it.each(['д', 'a https://example.com', '你好 <@123>', 'مرحبا'])(
+    'still translates %s',
+    async (text) => {
+      const outcome = await buildService(echoProvider().provider)({ text, targetLanguage: 'en' });
+      expect(outcome).toMatchObject({ ok: true, translatedText: text });
+    },
+  );
+
   it('translates, bills the payload, and rehydrates placeholders', async () => {
     const { provider, calls } = echoProvider();
     const service = buildService(provider);

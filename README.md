@@ -69,7 +69,7 @@ The most useful optional ones:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `GOOGLE_MONTHLY_CHAR_LIMIT` | `500000` | Local hard-stop; matches GCP's free monthly credit |
+| `GOOGLE_MONTHLY_CHAR_LIMIT` | `500000` | Local hard-stop; matches GCP's free monthly credit. A new value applies to the current month after `docker compose up -d` |
 | `DEFAULT_TARGET_LANGUAGE` | `en` | Fallback target when no per-user preference and locale doesn't map |
 | `CACHE_STORE_SOURCE_TEXT` | `false` | Also store the original text in the cache. Flip to `true` only for debugging |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
@@ -97,7 +97,9 @@ are cached as numbered placeholders.
 | `/quota status` | owner + friends | Current provider usage, monthly limit, cache size |
 
 The translate panel collapses by default. Click **⚙ Change language**
-to reveal Source / Target / Swap / Save target / Hide. Toggling is
+to reveal Source / Target / Swap / Save target / Hide. **Save target**
+makes the selected target your default, and the button then reads
+`Saved: UK` for as long as that target stays selected. Toggling is
 free — only Source/Target/Swap re-translate, and they hit the cache
 on repeats.
 

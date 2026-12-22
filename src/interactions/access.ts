@@ -7,11 +7,9 @@
  */
 import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { isOwner } from '../access.js';
-import type { Config } from '../config.js';
+import { SNOWFLAKE_RE, type Config } from '../config.js';
 import type { UsersRepository } from '../db/users.js';
 import { log } from '../logger.js';
-
-const SNOWFLAKE_RE = /^\d{17,20}$/;
 
 export const handleAccess = async (
   interaction: ChatInputCommandInteraction,

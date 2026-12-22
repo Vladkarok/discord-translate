@@ -20,6 +20,14 @@ export const attachLifecycleLogging = (client: Client): void => {
   client.on(Events.Error, (err) => {
     log('error', 'client.error', { err: err.message });
   });
+  // discord.js emits this only when it will not reconnect. The process then
+  // has nothing left to do and exits with code 0, so say why.
+  client.on(Events.ShardDisconnect, ({ code }, shardId) => {
+    log('error', 'client.shard_disconnect', { shardId, code });
+  });
+  client.on(Events.ShardError, (err, shardId) => {
+    log('error', 'client.shard_error', { shardId, err: err.message });
+  });
   client.on(Events.Warn, (msg) => {
     log('warn', 'client.warn', { msg });
   });

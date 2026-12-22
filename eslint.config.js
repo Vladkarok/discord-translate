@@ -1,5 +1,5 @@
 // ESLint flat config (v9). Type-aware rules via typescript-eslint,
-// scoped to src/. Prettier owns formatting; ESLint stays out of
+// scoped to src/ and tests/. Prettier owns formatting; ESLint stays out of
 // stylistic concerns.
 import tseslint from 'typescript-eslint';
 import prettier from 'eslint-config-prettier';
@@ -8,9 +8,9 @@ export default tseslint.config(
   {
     ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'data/**'],
   },
-  // Type-aware linting only on source TS files.
+  // Type-aware linting only on TS files.
   {
-    files: ['src/**/*.ts'],
+    files: ['src/**/*.ts', 'tests/**/*.ts'],
     extends: [...tseslint.configs.recommendedTypeChecked],
     languageOptions: {
       parserOptions: {

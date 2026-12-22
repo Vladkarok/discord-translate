@@ -15,7 +15,8 @@ const providerWith = (
 ): { provider: ReturnType<typeof createGoogleProvider>; calls: CapturedCall[] } => {
   const calls: CapturedCall[] = [];
   const fetchImpl: typeof fetch = (input, init) => {
-    calls.push({ url: String(input), init: init ?? {} });
+    const url = input instanceof Request ? input.url : input.toString();
+    calls.push({ url, init: init ?? {} });
     return Promise.resolve(
       new Response(JSON.stringify(body), {
         status,
@@ -47,8 +48,8 @@ describe('createGoogleProvider — request shape', () => {
     await provider.translate({ text: 'a', targetLanguage: 'en' });
     await provider.translate({ text: 'a', sourceLanguage: 'fr', targetLanguage: 'en' });
 
-    const bodyAuto = JSON.parse(String(calls[0]!.init.body)) as Record<string, unknown>;
-    const bodyExplicit = JSON.parse(String(calls[1]!.init.body)) as Record<string, unknown>;
+    const bodyAuto = JSON.parse(calls[0]!.init.body as string) as Record<string, unknown>;
+    const bodyExplicit = JSON.parse(calls[1]!.init.body as string) as Record<string, unknown>;
     expect(bodyAuto.source).toBeUndefined();
     expect(bodyAuto.format).toBe('html');
     expect(bodyExplicit.source).toBe('fr');

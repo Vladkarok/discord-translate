@@ -1,3 +1,5 @@
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { createGoogleProvider } from '../src/providers/google.js';
 import { ProviderError } from '../src/providers/types.js';
@@ -88,8 +90,11 @@ describe('createGoogleProvider — response handling', () => {
   it.each([
     [400, { error: { message: 'Invalid target language' } }, 'unsupported_language'],
     [400, { error: { message: 'Bad payload' } }, 'pre_send_validation'],
+    [400, { error: { message: 'API key not valid. Please pass a valid API key.' } }, 'auth'],
     [401, {}, 'auth'],
     [403, {}, 'auth'],
+    [403, { error: { message: 'User Rate Limit Exceeded' } }, 'rate_limited'],
+    [403, { error: { message: 'Quota exceeded for quota metric' } }, 'rate_limited'],
     [429, {}, 'rate_limited'],
     [500, {}, 'transient'],
     [503, {}, 'transient'],
@@ -116,5 +121,65 @@ describe('createGoogleProvider — response handling', () => {
     await expect(attempt).rejects.toBeInstanceOf(ProviderError);
     await expect(attempt).rejects.toMatchObject({ kind: 'transient' });
     await expect(attempt).rejects.toThrow(/timed out/);
+  });
+
+  // Both start a real server: the point is what fetch does once the headers
+  // have arrived, which a fake Response cannot show.
+  const withServer = async (
+    respond: (res: ServerResponse) => void,
+    test: (fetchImpl: typeof fetch) => Promise<void>,
+  ): Promise<void> => {
+    const server = createServer((_req, res) => {
+      respond(res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      await test((_input, init) => fetch(`http://127.0.0.1:${String(port)}`, init));
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  };
+
+  it('times out when the body stalls after the headers', { timeout: 4000 }, async () => {
+    await withServer(
+      (res) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.write('{"data":');
+      },
+      async (fetchImpl) => {
+        const provider = createGoogleProvider({ apiKey: 'k', fetchImpl, timeoutMs: 200 });
+        const attempt = provider.translate({ text: 'a', targetLanguage: 'en' });
+        await expect(attempt).rejects.toMatchObject({ kind: 'transient' });
+        await expect(attempt).rejects.toThrow(/timed out/);
+      },
+    );
+  });
+
+  it('reports a connection lost mid-body as transient, not as an empty answer', async () => {
+    await withServer(
+      (res) => {
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': '500' });
+        res.write('{"data":', () => {
+          res.destroy();
+        });
+      },
+      async (fetchImpl) => {
+        const provider = createGoogleProvider({ apiKey: 'k', fetchImpl });
+        await expect(provider.translate({ text: 'a', targetLanguage: 'en' })).rejects.toMatchObject(
+          { kind: 'transient' },
+        );
+      },
+    );
+  });
+
+  it('still classifies by status when an error body is not JSON', async () => {
+    const fetchImpl: typeof fetch = () =>
+      Promise.resolve(new Response('<html>busy</html>', { status: 429 }));
+    const provider = createGoogleProvider({ apiKey: 'k', fetchImpl });
+    await expect(provider.translate({ text: 'a', targetLanguage: 'en' })).rejects.toMatchObject({
+      kind: 'rate_limited',
+    });
   });
 });

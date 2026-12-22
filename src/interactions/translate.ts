@@ -97,13 +97,6 @@ export const handleTranslate = async (
     return;
   }
 
-  log('info', 'translate.success', {
-    provider: outcome.provider,
-    source: outcome.sourceLanguage,
-    target: outcome.targetLanguage,
-    billed: outcome.billedCharacters,
-  });
-
   const { id: sessionId } = deps.sessions.create({
     userId: interaction.user.id,
     originalText: target.content,

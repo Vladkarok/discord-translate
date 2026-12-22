@@ -83,6 +83,7 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
       }, timeoutMs);
 
       let res: Response;
+      let json: GoogleResponse;
       try {
         // Key travels in a header, not the query string — keeps it out of
         // anything that ever logs a URL.
@@ -95,11 +96,13 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
           body: JSON.stringify(body),
           signal: controller.signal,
         });
+        // Read the body inside the timeout: fetch resolves at the headers,
+        // and a stalled body would otherwise wait without limit.
+        json = (await safeJson(res)) as GoogleResponse;
       } catch (err: unknown) {
-        const isAbort = err instanceof Error && err.name === 'AbortError';
         throw new ProviderError(
           'transient',
-          isAbort
+          controller.signal.aborted
             ? `request timed out after ${String(timeoutMs)}ms`
             : `network error: ${stringifyErr(err)}`,
           err,
@@ -107,8 +110,6 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
       } finally {
         clearTimeout(timer);
       }
-
-      const json = (await safeJson(res)) as GoogleResponse;
 
       if (!res.ok) {
         throw classifyHttpError(res.status, json);
@@ -136,11 +137,19 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
 const classifyHttpError = (status: number, json: GoogleResponse): ProviderError => {
   const msg = json.error?.message ?? `HTTP ${String(status)}`;
   if (status === 400) {
+    // Google answers 400, not 401, for an invalid or expired API key.
+    if (/api key/i.test(msg)) {
+      return new ProviderError('auth', msg);
+    }
     // Distinguish unsupported lang from generic 400 by message text.
     if (/invalid.*(target|source)/i.test(msg) || /language/i.test(msg)) {
       return new ProviderError('unsupported_language', msg);
     }
     return new ProviderError('pre_send_validation', msg);
+  }
+  // Google reports some exhausted quotas as 403 rather than 429.
+  if (status === 403 && /limit exceeded|quota/i.test(msg)) {
+    return new ProviderError('rate_limited', msg);
   }
   if (status === 401 || status === 403) {
     return new ProviderError('auth', msg);
@@ -154,11 +163,13 @@ const classifyHttpError = (status: number, json: GoogleResponse): ProviderError 
   return new ProviderError('unknown', msg);
 };
 
+/** A body that is not JSON reads as empty; a failed read is still an error. */
 const safeJson = async (res: Response): Promise<unknown> => {
   try {
     return await res.json();
-  } catch {
-    return {};
+  } catch (err: unknown) {
+    if (err instanceof SyntaxError) return {};
+    throw err;
   }
 };
 

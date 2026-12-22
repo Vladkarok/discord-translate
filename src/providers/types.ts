@@ -39,10 +39,10 @@ export interface TranslationProvider {
  *                   otherwise, so we keep the local reservation.
  */
 export type ProviderErrorKind =
-  | 'auth' // 401/403 before processing — refund safe
+  | 'auth' // 401/403, or 400 for a bad API key — refund safe
   | 'unsupported_language' // 400 invalid source/target — refund safe
-  | 'pre_send_validation' // local check failed — refund safe
-  | 'rate_limited' // 429 — refund safe (rejected, not processed)
+  | 'pre_send_validation' // any other 400 — refund safe
+  | 'rate_limited' // 429, or 403 for an exhausted quota — refund safe (rejected, not processed)
   | 'transient' // 5xx / timeout — KEEP reservation (ambiguous billing)
   | 'unknown'; // unclassified post-send error — KEEP reservation
 

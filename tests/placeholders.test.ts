@@ -34,6 +34,29 @@ describe('protect', () => {
     expect(originals).toHaveLength(6);
   });
 
+  it.each(['<t:1700000000>', '<t:1700000000:R>', '<t:-86400:F>'])('masks timestamp %s', (token) => {
+    expect(protect(`at ${token} sharp`)).toEqual({
+      masked: 'at ⟦0⟧ sharp',
+      originals: [token],
+    });
+  });
+
+  it.each([
+    '</quota:1234>',
+    '</quota status:1234>',
+    '</access server enable:1234>',
+    '</пошук:1234>',
+  ])('masks command mention %s', (token) => {
+    expect(protect(`run ${token} now`)).toEqual({ masked: 'run ⟦0⟧ now', originals: [token] });
+  });
+
+  it.each(['a <t: b>', '<t:soon>', '</b> 12:30', 'x </ y : 5 > z', '</a\nb:12>'])(
+    'leaves lookalike %j to the translator',
+    (text) => {
+      expect(protect(text).originals).toEqual([]);
+    },
+  );
+
   it('masks literal placeholder-like tokens in user text', () => {
     const { masked, originals } = protect('weird input ⟦7⟧ here');
     expect(masked).toBe('weird input ⟦0⟧ here');

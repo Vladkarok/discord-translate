@@ -168,6 +168,7 @@ describe('scripts/deploy.sh', { timeout: 60_000 }, () => {
       expect(readdirSync(app).sort()).toEqual([
         '.deployed-tags',
         '.env',
+        'deploy.log',
         'docker-compose.yml',
         'scripts',
       ]);
@@ -195,6 +196,21 @@ describe('scripts/deploy.sh', { timeout: 60_000 }, () => {
       expect(deploy({ FAKE_MODE: 'ready-long-log', DEPLOY_READY_TIMEOUT: '10' }).status).toBe(0);
     });
   });
+
+  it.each(['ok', 'pull-fails', 'up-fails', 'restart'])(
+    'keeps compose output, which can quote .env values, in a private file: %s',
+    (mode) => {
+      // Left by an earlier deploy, with a mode that must not survive.
+      writeFileSync(appFile('deploy.log'), 'from the previous deploy\n', { mode: 0o644 });
+      const { output } = deploy({ FAKE_MODE: mode });
+      expect(output).not.toContain('FAKE-ENV-SECRET');
+      const composeLog = read(appFile('deploy.log'));
+      expect(composeLog).toContain('FAKE-ENV-SECRET');
+      expect(composeLog).not.toContain('from the previous deploy');
+      expect(statSync(appFile('deploy.log')).mode & 0o777).toBe(0o600);
+      if (mode !== 'ok') expect(output).toContain('deploy.log');
+    },
+  );
 
   describe('image cleanup', () => {
     it('keeps the last three distinct healthy tags and only touches this repo', () => {
@@ -226,7 +242,12 @@ describe('scripts/deploy.sh', { timeout: 60_000 }, () => {
       expect(read(appFile('docker-compose.yml'))).toBe(LIVE_BEFORE);
       expect(read(stateFile('tag'))).toBe(`${OLD}\n`);
       expect(read(stateFile('calls.log'))).not.toContain('compose up');
-      expect(readdirSync(app).sort()).toEqual(['.env', 'docker-compose.yml', 'scripts']);
+      expect(readdirSync(app).sort()).toEqual([
+        '.env',
+        'deploy.log',
+        'docker-compose.yml',
+        'scripts',
+      ]);
     });
 
     it.each([

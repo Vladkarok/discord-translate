@@ -81,6 +81,7 @@ The app directory is `DEPLOY_APP_DIR` in `deploy.yml`:
 | `docker-compose.yml` | Replaced by every deploy, with the image tag written into it |
 | `.deployed-tags` | Tags that passed the health check, newest last. The first one is what ran before the file existed |
 | `scripts/` | Backup and restore scripts, replaced by every deploy |
+| `deploy.log` | What Compose printed during the latest deploy. It can quote values from `.env`, so do not share it |
 
 `docker-compose.override.yml` must not be there. It tells Compose to
 build from source, and there is no source.
@@ -97,11 +98,12 @@ Keep `LOG_LEVEL` at `info` or `debug`. With `warn` or `error` the bot
 does not print `bot.ready`, and every deploy fails.
 
 If the health check fails, the workflow fails and the new version stays in
-place. The Actions output shows the container state but no bot logs,
-because it is public. Read the logs on the VPS:
+place. The Actions output is public, so it shows the container state but
+no bot logs and no Compose output. Read both on the VPS:
 
 ```bash
 docker compose logs --tail 100 bot
+cat deploy.log
 ```
 
 ### Change a setting
@@ -202,8 +204,10 @@ of `docker-compose.yml` have the database in `data/`. Repack them first:
 
 ```bash
 mkdir old && tar -xzf old-backup.tgz -C old
-tar -czf repacked.tgz -C old/data .
+tar --owner=1000 --group=1000 -czf repacked.tgz -C old/data .
 ```
+
+The bot runs as user 1000 and must own the files.
 
 What's in a backup:
 

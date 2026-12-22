@@ -28,3 +28,16 @@ describe('OWNER_DISCORD_ID', () => {
     },
   );
 });
+
+describe('unknown variables', () => {
+  it('ignores removed settings that an existing .env still carries', () => {
+    const expected = loadConfig();
+    // Values the old schema would have refused.
+    vi.stubEnv('ALLOW_PAID_OVERFLOW', 'maybe');
+    vi.stubEnv('DISCORD_PUBLIC_KEY', '');
+    vi.stubEnv('DEEPL_API_KEY', '');
+    vi.stubEnv('DEEPL_API_URL', 'not a url');
+    vi.stubEnv('DEEPL_MONTHLY_CHAR_LIMIT', '-1');
+    expect(loadConfig()).toEqual(expected);
+  });
+});

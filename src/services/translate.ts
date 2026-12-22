@@ -4,15 +4,14 @@
  *
  * Order of operations (per plan §"Translation Service Design"):
  *
- *   1. Protect non-translatable spans → masked text.
- *   2. Build provider payload (format=html) → know billed characters.
- *   3. Atomic quota reservation against provider monthly cap.
- *   4. Call the provider.
- *   5. On provider error: refund only if refund-safe.
+ *   1. Protect non-translatable spans → masked text. Stop if no letters
+ *      are left.
+ *   2. Cache lookup; a hit costs nothing and ends here.
+ *   3. Build provider payload (format=html) → know billed characters.
+ *   4. Atomic quota reservation against provider monthly cap.
+ *   5. Call the provider. On error, refund only if refund-safe.
  *   6. Rehydrate placeholders, verify integrity.
- *   7. Return result.
- *
- * Cache lookup is M5; not in this milestone.
+ *   7. Cache the result and return it.
  */
 import {
   PlaceholderIntegrityError,

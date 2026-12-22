@@ -21,7 +21,7 @@ export interface TranslateResult {
   readonly targetLanguage: string;
   readonly translatedText: string;
   readonly detected: boolean; // true if sourceLanguage was auto-detected
-  readonly billedCharacters: number; // characters Google/DeepL will bill us for
+  readonly billedCharacters: number; // characters the provider will bill us for
 }
 
 export interface TranslationProvider {

@@ -8,8 +8,8 @@
  * usually finishes within a minute).
  *
  * Failure mode of a container restart mid-conversation: the user
- * re-invokes `Translate` from the message context menu, paying one
- * Google call (or hitting the cache once M5 ships).
+ * re-invokes `Translate` from the message context menu, which usually
+ * hits the cache.
  */
 import { randomUUID } from 'node:crypto';
 

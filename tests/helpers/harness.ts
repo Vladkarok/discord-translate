@@ -130,7 +130,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
     GOOGLE_TRANSLATE_API_KEY: 'key',
     GOOGLE_MONTHLY_CHAR_LIMIT: monthlyLimit,
     CACHE_STORE_SOURCE_TEXT: false,
-    ALLOW_PAID_OVERFLOW: false,
     DEFAULT_TARGET_LANGUAGE: 'en',
     DATABASE_PATH: ':memory:',
     LOG_LEVEL: 'info',

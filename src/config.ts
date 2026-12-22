@@ -10,30 +10,24 @@ const boolFromString = z.enum(['true', 'false']).transform((v) => v === 'true');
 
 export const SNOWFLAKE_RE = /^\d{17,20}$/; // Discord IDs
 
+// Unknown variables are ignored, so an older `.env` keeps working after a
+// setting is removed here.
 const envSchema = z.object({
   // Discord
   DISCORD_TOKEN: z.string().min(1, 'DISCORD_TOKEN is required'),
   DISCORD_CLIENT_ID: z.string().min(1, 'DISCORD_CLIENT_ID is required'),
-  DISCORD_PUBLIC_KEY: z.string().optional(),
   OWNER_DISCORD_ID: z
     .string()
     .trim()
     .regex(SNOWFLAKE_RE, 'must be a Discord user ID (17–20 digits)'),
 
   // Translation provider — Google Cloud Translation v2 (API key auth).
-  // DeepL was the original v1 provider; pivoted to Google after DeepL
-  // Free API plan closed signups. DeepL vars stay parseable but unused
-  // so an existing-key user can wire them up later.
   GOOGLE_TRANSLATE_API_KEY: z.string().min(1, 'GOOGLE_TRANSLATE_API_KEY is required'),
   GOOGLE_MONTHLY_CHAR_LIMIT: z.coerce.number().int().positive().default(500_000),
-  DEEPL_API_KEY: z.string().optional(),
-  DEEPL_API_URL: z.string().url().optional(),
-  DEEPL_MONTHLY_CHAR_LIMIT: z.coerce.number().int().positive().optional(),
 
   // Cache / behaviour. Defaults are post-transform booleans; Zod v4
   // applies them when the env var is unset.
   CACHE_STORE_SOURCE_TEXT: boolFromString.default(false),
-  ALLOW_PAID_OVERFLOW: boolFromString.default(false),
   DEFAULT_TARGET_LANGUAGE: z
     .string()
     .default('en')

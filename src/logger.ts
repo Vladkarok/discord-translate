@@ -30,6 +30,15 @@ export const setLogLevel = (level: LogLevel): void => {
 
 export const log = (level: LogLevel, msg: string, extra: Record<string, unknown> = {}): void => {
   if (LEVEL_PRIORITY[level] < minPriority) return;
+  write(level, msg, extra);
+};
+
+/** An info line that LOG_LEVEL cannot hide, for events that tools wait for. */
+export const logAlways = (msg: string, extra: Record<string, unknown> = {}): void => {
+  write('info', msg, extra);
+};
+
+const write = (level: LogLevel, msg: string, extra: Record<string, unknown>): void => {
   const payload: LogPayload = { ts: new Date().toISOString(), level, msg, ...extra };
   process.stdout.write(JSON.stringify(payload) + '\n');
 };

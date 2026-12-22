@@ -138,6 +138,21 @@ describe('commands by role', () => {
   });
 });
 
+describe('/settings show', () => {
+  it('tells the saved target apart from the fallback', async () => {
+    const before = h.command('settings', { sub: 'show' });
+    await before.done;
+    expect(finalText(before)).toContain('- your saved target language: `not set`');
+    expect(finalText(before)).toContain('- fallback target language: `en`');
+
+    h.ownerPrefs.setTargetLanguage('uk');
+    const after = h.command('settings', { sub: 'show' });
+    await after.done;
+    expect(finalText(after)).toContain('- your saved target language: `uk`');
+    expect(finalText(after)).toContain('- fallback target language: `en`');
+  });
+});
+
 describe('panel ownership', () => {
   it.each(['src', 'tgt', 'sw', 'sv', 'show', 'hide'] as const)(
     'a foreign %s click is refused privately and has no effect',

@@ -20,7 +20,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { loadConfig } from './config.js';
-import { log, setLogLevel } from './logger.js';
+import { log, logAlways, setLogLevel } from './logger.js';
 import { COMMAND_DEFINITIONS } from './commands/definitions.js';
 import { registerGlobalCommands } from './commands/register.js';
 import { attachInteractionHandler, attachLifecycleLogging, createClient } from './bot/client.js';
@@ -135,7 +135,8 @@ const main = async (): Promise<void> => {
   process.on('SIGINT', shutdown);
 
   await client.login(config.DISCORD_TOKEN);
-  log('info', 'bot.ready');
+  // The deploy waits for this line before it calls the new version healthy.
+  logAlways('bot.ready');
 };
 
 main().catch((err: unknown) => {

@@ -53,7 +53,7 @@ export const buildInteractionRouter =
       if (interaction.isChatInputCommand()) {
         switch (interaction.commandName) {
           case SETTINGS_COMMAND_NAME:
-            await handleSettingsShow(interaction, deps.config, deps.users);
+            await handleSettingsShow(interaction, deps.config, deps.users, deps.ownerPrefs);
             return;
           case FRIENDS_COMMAND_NAME:
             await handleFriends(interaction, deps.config, deps.users);

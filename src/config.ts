@@ -8,12 +8,17 @@ import { SUPPORTED_LANG_CODES, isValidLang } from './languages.js';
 
 const boolFromString = z.enum(['true', 'false']).transform((v) => v === 'true');
 
+export const SNOWFLAKE_RE = /^\d{17,20}$/; // Discord IDs
+
 const envSchema = z.object({
   // Discord
   DISCORD_TOKEN: z.string().min(1, 'DISCORD_TOKEN is required'),
   DISCORD_CLIENT_ID: z.string().min(1, 'DISCORD_CLIENT_ID is required'),
   DISCORD_PUBLIC_KEY: z.string().optional(),
-  OWNER_DISCORD_ID: z.string().min(1, 'OWNER_DISCORD_ID is required'),
+  OWNER_DISCORD_ID: z
+    .string()
+    .trim()
+    .regex(SNOWFLAKE_RE, 'must be a Discord user ID (17–20 digits)'),
 
   // Translation provider — Google Cloud Translation v2 (API key auth).
   // DeepL was the original v1 provider; pivoted to Google after DeepL

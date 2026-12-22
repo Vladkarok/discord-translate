@@ -18,7 +18,7 @@ import { log } from '../logger.js';
 import type { TranslateService } from '../services/translate.js';
 import { renderTranslation } from '../text/render.js';
 import type { SessionStore } from '../sessions/store.js';
-import { initialPanelFor } from './translate-panel.js';
+import { panelFor } from './translate-panel.js';
 
 const LOCALE_TO_ISO: Readonly<Record<string, string>> = {
   'en-US': 'en',
@@ -99,24 +99,23 @@ export const handleTranslate = async (
     return;
   }
 
-  const { id: sessionId } = deps.sessions.create({
+  const { id: sessionId, session } = deps.sessions.create({
     userId: interaction.user.id,
     originalText: text,
     currentSource: 'auto',
     currentTarget: targetLang,
-    lastDetectedSource: outcome.sourceLanguage,
-    panelExpanded: false,
+    selectionRev: 0,
+    shown: { source: 'auto', target: targetLang },
+    shownInDoubt: false,
+    detectedSource: outcome.sourceLanguage,
+    savedTarget: null,
+    panelExpanded: false, // the user opens it via the ⚙ toggle
   });
 
   const payload = renderTranslation(outcome);
   await interaction.editReply({
     content: payload.content,
     embeds: payload.embeds ?? [],
-    components: initialPanelFor({
-      sessionId,
-      currentSource: 'auto',
-      currentTarget: targetLang,
-      detectedSource: outcome.sourceLanguage,
-    }),
+    components: panelFor(sessionId, session),
   });
 };

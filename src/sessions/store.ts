@@ -13,12 +13,21 @@
  */
 import { randomUUID } from 'node:crypto';
 
+export interface LanguagePair {
+  readonly source: string; // 'auto' or a supported code
+  readonly target: string; // a supported code
+}
+
 export interface TranslationSession {
   readonly userId: string;
   readonly originalText: string;
-  readonly currentSource: string; // 'auto' | 'en' | 'fr' | 'uk' | 'ru'
-  readonly currentTarget: string; // 'en' | 'fr' | 'uk' | 'ru'
-  readonly lastDetectedSource: string | null; // populated by the orchestrator after a call
+  readonly currentSource: string; // the user's latest choice, as in the menus
+  readonly currentTarget: string;
+  readonly selectionRev: number; // +1 per Source, Target or Swap click
+  readonly shown: LanguagePair; // the translation on screen
+  readonly shownInDoubt: boolean; // a newer one was sent, but its edit failed
+  readonly detectedSource: string | null; // from the last auto-detected result
+  readonly savedTarget: string | null; // saved as default from this panel
   readonly panelExpanded: boolean; // false → show only the toggle; true → show selects + buttons
   readonly createdAt: number;
   readonly expiresAt: number;

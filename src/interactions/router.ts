@@ -91,12 +91,15 @@ export const buildInteractionRouter =
 
 const tryReportError = async (interaction: Interaction): Promise<void> => {
   if (!interaction.isRepliable()) return;
-  const body = { content: 'Something went wrong. Please try again.' };
+  const content = 'Something went wrong. Please try again.';
   try {
-    if (interaction.deferred || interaction.replied) {
-      await interaction.editReply(body);
+    if (!interaction.deferred && !interaction.replied) {
+      await interaction.reply({ content, flags: MessageFlags.Ephemeral });
+    } else if (interaction.isMessageComponent()) {
+      // editReply would overwrite the translation the panel belongs to.
+      await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
     } else {
-      await interaction.reply({ ...body, flags: MessageFlags.Ephemeral });
+      await interaction.editReply({ content, embeds: [] });
     }
   } catch {
     // Discord may have already invalidated the interaction; nothing to recover here.

@@ -78,3 +78,52 @@ describe('renderTranslation — embed promotion', () => {
     expect(payload.content.length).toBeLessThanOrEqual(2000);
   });
 });
+
+describe('renderTranslation — clipped originals', () => {
+  const fences = (s: string): number => s.match(/```/g)?.length ?? 0;
+  const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const originalOf = (content: string): string =>
+    content.slice(content.indexOf('Original:\n'), content.indexOf('\nTranslation:'));
+
+  it('closes a code block cut in half, so the translation stays outside it', () => {
+    const { content } = renderTranslation(
+      success({
+        originalText: 'look:\n```js\n' + 'a();\n'.repeat(500) + '```',
+        translatedText: 'y'.repeat(1000),
+      }),
+    );
+    expect(fences(originalOf(content))).toBe(2);
+    expect(content.length).toBeLessThanOrEqual(2000);
+    expect(content.endsWith('y'.repeat(1000))).toBe(true);
+  });
+
+  it('closes a code block the author never closed', () => {
+    const { content } = renderTranslation(success({ originalText: 'look:\n```js\na();' }));
+    expect(content).toContain('Original:\nlook:\n```js\na();\n```\n\nTranslation:\nhello');
+  });
+
+  it('leaves balanced code blocks alone', () => {
+    const { content } = renderTranslation(success({ originalText: '```\na\n``` b' }));
+    expect(content).toContain('Original:\n```\na\n``` b\n\nTranslation:');
+  });
+
+  it('never exceeds a limit, splits an emoji or leaves a block open, wherever the cut falls', () => {
+    for (let pad = 0; pad < 60; pad++) {
+      const originalText = 'x'.repeat(pad) + '```\n😀😀\n``` 😀'.repeat(600);
+      const short = renderTranslation(success({ originalText, translatedText: 'y'.repeat(1400) }));
+      expect(short.content.length).toBeLessThanOrEqual(2000);
+      expect(fences(originalOf(short.content)) % 2).toBe(0);
+      expect(short.content).not.toMatch(LONE_SURROGATE);
+      expect(short.content.endsWith('y'.repeat(1400))).toBe(true);
+
+      const translatedText = 'x'.repeat(pad) + '😀'.repeat(1000 + pad * 40);
+      const long = renderTranslation(success({ originalText, translatedText }));
+      const [translation, original] = long.embeds!.map((e) => e.data.description!);
+      expect(translation!.length).toBeLessThanOrEqual(4096);
+      expect(translation).not.toMatch(LONE_SURROGATE);
+      expect(original!.length + translation!.length).toBeLessThanOrEqual(6000);
+      expect(original).not.toMatch(LONE_SURROGATE);
+      expect(fences(original!) % 2).toBe(0);
+    }
+  });
+});

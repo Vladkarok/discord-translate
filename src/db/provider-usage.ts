@@ -25,8 +25,9 @@ export interface ProviderUsageRow {
 
 export interface ProviderUsageRepository {
   /**
-   * Idempotently ensure a row exists for the current billing month
-   * (`monthly_limit` is set on insert; existing rows are not modified).
+   * Ensure a row exists for the current billing month and carries the
+   * configured limit. Called at startup, so a changed limit applies to the
+   * running month; characters already used are kept.
    */
   ensure(provider: string, monthlyLimit: number): void;
   /**
@@ -50,10 +51,12 @@ export const currentBillingMonth = (now: Date = new Date()): string =>
 
 export const createProviderUsageRepository = (db: DatabaseType): ProviderUsageRepository => {
   const stmts = {
-    insert: db.prepare<[string, string, number, string]>(
-      `INSERT OR IGNORE INTO provider_usage
+    upsert: db.prepare<[string, string, number, string]>(
+      `INSERT INTO provider_usage
          (provider, billing_month, characters_used, monthly_limit, updated_at)
-       VALUES (?, ?, 0, ?, ?)`,
+       VALUES (?, ?, 0, ?, ?)
+       ON CONFLICT (provider, billing_month)
+       DO UPDATE SET monthly_limit = excluded.monthly_limit`,
     ),
     reserve: db.prepare<[number, string, string, string, number]>(
       `UPDATE provider_usage
@@ -76,7 +79,7 @@ export const createProviderUsageRepository = (db: DatabaseType): ProviderUsageRe
   return {
     ensure(provider, monthlyLimit) {
       const month = currentBillingMonth();
-      stmts.insert.run(provider, month, monthlyLimit, now());
+      stmts.upsert.run(provider, month, monthlyLimit, now());
     },
     reserve(provider, characters) {
       const month = currentBillingMonth();

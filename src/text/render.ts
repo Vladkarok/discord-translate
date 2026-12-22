@@ -64,9 +64,7 @@ const renderEmbedded = (r: TranslateSuccess, h: string): RenderedPayload => {
   embeds.push(
     new EmbedBuilder()
       .setTitle('Translation')
-      .setDescription(
-        truncated ? r.translatedText.slice(0, EMBED_DESCRIPTION_CAP - 1) + '…' : r.translatedText,
-      ),
+      .setDescription(truncated ? cut(r.translatedText, EMBED_DESCRIPTION_CAP) : r.translatedText),
   );
 
   // Original embed (optional). Fit inside the remaining 6000-char total
@@ -84,9 +82,25 @@ const renderEmbedded = (r: TranslateSuccess, h: string): RenderedPayload => {
   };
 };
 
+/**
+ * Shortens the original to `max` characters. The result never leaves a code
+ * block open: what follows it in the message would become part of the code.
+ */
 const clip = (s: string, max: number): string => {
   if (max <= 0) return '_(omitted to fit)_';
-  if (s.length <= max) return s;
-  if (max <= 3) return '…';
-  return s.slice(0, max - 1) + '…';
+  const whole = closeFence(s);
+  if (whole.length <= max) return whole;
+  const shortened = cut(s, max);
+  if (!hasOpenFence(shortened)) return shortened;
+  return closeFence(cut(s, max - FENCE_END.length));
 };
+
+/** Cuts to at most `max` characters, ellipsis included, never inside an emoji. */
+const cut = (s: string, max: number): string =>
+  s.slice(0, Math.max(0, max - 1)).replace(/[\uD800-\uDBFF]$/, '') + '…';
+
+const FENCE_END = '\n```';
+
+const hasOpenFence = (s: string): boolean => (s.match(/```/g)?.length ?? 0) % 2 === 1;
+
+const closeFence = (s: string): string => (hasOpenFence(s) ? s + FENCE_END : s);

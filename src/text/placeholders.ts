@@ -102,7 +102,8 @@ export const rehydrate = (translated: string, originals: readonly string[]): str
  * Build a Google-Translate-friendly HTML payload for the masked text.
  * Placeholders go inside `<span translate="no">` so Google leaves them
  * alone. The surrounding text is HTML-escaped so user content with
- * `<`, `>`, `&` doesn't break the markup.
+ * `<`, `>`, `&` doesn't break the markup. Line breaks become `<br>`, because
+ * a newline in HTML is only a space and Google may drop it.
  */
 export const toHtmlPayload = (masked: string): string => {
   const parts = masked.split(/(⟦\d+⟧)/g);
@@ -110,22 +111,27 @@ export const toHtmlPayload = (masked: string): string => {
     .map((p) => {
       const m = /^⟦(\d+)⟧$/.exec(p);
       if (m) return `<span translate="no">⟦${m[1]!}⟧</span>`;
-      return escapeHtml(p);
+      return escapeHtml(p).replace(/\r?\n/g, '<br>');
     })
     .join('');
 };
 
 /**
  * Reverse the Google response: strip our wrapper spans (Google may or
- * may not preserve them verbatim), then HTML-unescape the rest. Returns
- * text with `⟦N⟧` markers still in place — call `rehydrate` afterward.
+ * may not preserve them verbatim), turn `<br>` back into newlines, then
+ * HTML-unescape the rest. Returns text with `⟦N⟧` markers still in place —
+ * call `rehydrate` afterward.
  */
 export const fromHtmlPayload = (html: string): string => {
   // Strip our wrapper spans whether or not Google echoed the attribute
   // exactly. We also tolerate Google sometimes folding them into bare
   // text via translate="no" being respected.
   const stripped = html.replace(/<span[^>]*>(⟦\d+⟧)<\/span>/g, '$1');
-  return unescapeHtml(stripped);
+  // Google may put spaces or a newline around the tag. One space after it is
+  // Google's; more are indentation. Before unescaping, so that a `<br>` the
+  // user typed stays text.
+  const withNewlines = stripped.replace(/\s*<br\s*\/?>(?:\n| (?! ))?/gi, '\n');
+  return unescapeHtml(withNewlines);
 };
 
 const escapeHtml = (s: string): string =>

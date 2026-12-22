@@ -1,7 +1,7 @@
 /**
  * Translation cache repository.
  *
- * Key composition: `sha256(provider|source|target|maskedText)`. The
+ * Key composition: `sha256(v2|provider|source|target|maskedText)`. The
  * masked text has mentions/URLs/code replaced with ⟦N⟧ placeholders.
  *
  * Privacy: the translation is stored as readable text, with only those
@@ -57,6 +57,10 @@ export interface TranslationCacheRepository {
 
 export const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex');
 
+// Part of every key. Raise it when stored translations stop being equivalent
+// to new ones; v2 keeps line breaks. Old entries are pruned by age.
+const KEY_VERSION = 'v2';
+
 export const createTranslationCacheRepository = (db: DatabaseType): TranslationCacheRepository => {
   const stmts = {
     get: db.prepare<[string], CacheRecord>(`SELECT * FROM translation_cache WHERE cache_key = ?`),
@@ -73,7 +77,7 @@ export const createTranslationCacheRepository = (db: DatabaseType): TranslationC
   return {
     computeKey(inputs) {
       return sha256Hex(
-        `${inputs.provider}|${inputs.sourceLanguage}|${inputs.targetLanguage}|${inputs.maskedText}`,
+        `${KEY_VERSION}|${inputs.provider}|${inputs.sourceLanguage}|${inputs.targetLanguage}|${inputs.maskedText}`,
       );
     },
     get(key) {

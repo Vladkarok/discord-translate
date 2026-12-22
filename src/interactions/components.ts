@@ -8,6 +8,7 @@
  *     row 1: Source select  (Auto, English, French, Ukrainian, Russian)
  *     row 2: Target select  (English, French, Ukrainian, Russian)
  *     row 3: [ Swap ]  [ Save target ]  [ Hide ]
+ *            (reads "Saved: UK" while the saved target is selected)
  *
  * Toggling does NOT re-translate — it only repaints the components.
  *
@@ -42,6 +43,7 @@ export const buildPanel = (params: {
   readonly currentSource: string;
   readonly currentTarget: string;
   readonly canSwap: boolean;
+  readonly targetSaved: boolean; // the selected target was saved from this panel
   readonly expanded: boolean;
 }): readonly ActionRowBuilder<MessageActionRowComponentBuilder>[] => {
   if (!params.expanded) {
@@ -84,7 +86,7 @@ export const buildPanel = (params: {
 
   const saveBtn = new ButtonBuilder()
     .setCustomId(CUSTOM_ID.save + params.sessionId)
-    .setLabel('Save target')
+    .setLabel(params.targetSaved ? `Saved: ${params.currentTarget.toUpperCase()}` : 'Save target')
     .setStyle(ButtonStyle.Primary);
 
   const hideBtn = new ButtonBuilder()

@@ -1,30 +1,39 @@
 /**
- * Component handlers for the translation panel:
- *   - Source select → re-translate with new source
- *   - Target select → re-translate with new target
- *   - Swap         → swap effective source/target, re-translate
- *   - Save target  → persist current target as user default
+ * Component handlers for the translation panel: Source and Target menus,
+ * Swap, Save target, and the Show/Hide toggle.
  *
- * Every handler verifies the interaction user matches the session
- * owner. Foreign clicks get a private "not your controls" reply
- * without spending any quota.
+ * Clicks overlap: a user can press Save while a translation is running, or
+ * pick a third language before the second one is back. The rules that keep the
+ * message, the session and the saved preference in agreement:
+ *
+ *   - A click changes the session at once, before anything is awaited. The
+ *     session therefore always holds the user's latest choice (`current*`).
+ *   - Each selection click gets a revision. When a newer one exists, the
+ *     older click's outcome is dropped without a repaint or a message.
+ *   - Every edit runs in the message's paint queue and is built from the
+ *     session at that moment. `shown`, the pair whose translation is on
+ *     screen, is only read or written inside a queued job; read outside, it
+ *     could be out of date by the time the edit is sent.
+ *   - Only a finished translation writes content. Everything else repaints
+ *     the components, so an error never replaces a good translation.
+ *   - A failed click puts the selection back to `shown`.
  */
 import {
   MessageFlags,
-  type ButtonInteraction,
   type MessageComponentInteraction,
   type StringSelectMenuInteraction,
 } from 'discord.js';
 import type { Config } from '../config.js';
 import type { OwnerPrefsRepository } from '../db/owner-prefs.js';
 import type { UsersRepository } from '../db/users.js';
-import { isOwner } from '../access.js';
+import { denialMessage, isOwner, resolveAccess } from '../access.js';
 import { log } from '../logger.js';
-import type { TranslateService } from '../services/translate.js';
+import type { TranslateService, TranslateSuccess } from '../services/translate.js';
 import { renderTranslation } from '../text/render.js';
-import type { SessionStore, TranslationSession } from '../sessions/store.js';
-import { isValidLang, isValidSource } from '../languages.js';
+import type { LanguagePair, SessionStore, TranslationSession } from '../sessions/store.js';
+import { isValidLang, isValidSource, languageLabel } from '../languages.js';
 import { buildPanel, parseCustomId } from './components.js';
+import { createPaintQueue } from './paint-queue.js';
 
 export interface PanelDeps {
   readonly config: Config;
@@ -34,20 +43,28 @@ export interface PanelDeps {
   readonly sessions: SessionStore;
 }
 
+interface Click {
+  readonly interaction: MessageComponentInteraction;
+  readonly sessionId: string;
+  readonly deps: PanelDeps;
+}
+
+const paints = createPaintQueue();
+
 export const handleTranslatePanel = async (
   interaction: MessageComponentInteraction,
   deps: PanelDeps,
 ): Promise<void> => {
   const parsed = parseCustomId(interaction.customId);
   if (!parsed) return; // not ours
+  const { action, sessionId } = parsed;
 
-  const session = deps.sessions.get(parsed.sessionId);
+  const session = deps.sessions.get(sessionId);
   if (!session) {
-    await interaction.reply({
-      content:
-        'This translation session has expired. Right-click the message and run **Translate** again.',
-      flags: MessageFlags.Ephemeral,
-    });
+    await refuse(
+      interaction,
+      'This translation session has expired. Right-click the message and run **Translate** again.',
+    );
     return;
   }
 
@@ -56,247 +73,223 @@ export const handleTranslatePanel = async (
       sessionUserId: session.userId,
       clickedBy: interaction.user.id,
     });
-    await interaction.reply({
-      content: 'These controls belong to someone else.',
-      flags: MessageFlags.Ephemeral,
-    });
+    await refuse(interaction, 'These controls belong to someone else.');
     return;
   }
 
-  switch (parsed.action) {
-    case 'src':
-      await handleSourceSelect(
-        interaction as StringSelectMenuInteraction,
-        parsed.sessionId,
-        session,
-        deps,
-      );
+  // Access can be revoked while a panel is open.
+  const access = resolveAccess(interaction.user.id, interaction.context, deps.users, deps.config);
+  if (!access.allowed) {
+    log('warn', 'panel.denied', {
+      userId: interaction.user.id,
+      context: interaction.context,
+      reason: access.reason,
+    });
+    await refuse(interaction, denialMessage(access.reason));
+    return;
+  }
+
+  const click: Click = { interaction, sessionId, deps };
+  switch (action) {
+    case 'src': {
+      const source = (interaction as StringSelectMenuInteraction).values[0];
+      if (!source || !isValidSource(source)) break;
+      await handleSelection(click, session, { source, target: session.currentTarget });
       return;
-    case 'tgt':
-      await handleTargetSelect(
-        interaction as StringSelectMenuInteraction,
-        parsed.sessionId,
-        session,
-        deps,
-      );
+    }
+    case 'tgt': {
+      const target = (interaction as StringSelectMenuInteraction).values[0];
+      if (!target || !isValidLang(target)) break;
+      await handleSelection(click, session, { source: session.currentSource, target });
       return;
-    case 'sw':
-      await handleSwap(interaction as ButtonInteraction, parsed.sessionId, session, deps);
+    }
+    case 'sw': {
+      const source = swappableSource(session);
+      if (source === null) break; // the button is disabled; this client is behind
+      await handleSelection(click, session, { source: session.currentTarget, target: source });
       return;
+    }
     case 'sv':
-      await handleSave(interaction as ButtonInteraction, parsed.sessionId, session, deps);
-      return;
+      saveTarget(click, session);
+      break;
     case 'show':
     case 'hide':
-      await handleToggle(
-        interaction as ButtonInteraction,
-        parsed.sessionId,
-        session,
-        deps,
-        parsed.action === 'show',
-      );
-      return;
+      deps.sessions.update(sessionId, { panelExpanded: action === 'show' });
+      break;
   }
+
+  // Nothing to translate: extend the session and show its current state.
+  deps.sessions.update(sessionId, {});
+  await interaction.deferUpdate();
+  await paints.run(sessionId, () => repaint(click));
 };
 
-/**
- * Toggle the panel between collapsed (just the ⚙ button) and
- * expanded (Source/Target/Swap/Save). No re-translation, no quota
- * spend — just a component repaint.
- */
-const handleToggle = async (
-  interaction: ButtonInteraction,
-  sessionId: string,
-  session: TranslationSession,
-  deps: PanelDeps,
-  expand: boolean,
-): Promise<void> => {
-  await interaction.deferUpdate();
-  const updated = deps.sessions.update(sessionId, { panelExpanded: expand });
-  if (!updated) {
-    await interaction.editReply({
-      content: 'Session expired mid-action. Right-click the message and run **Translate** again.',
-      embeds: [],
-      components: [],
-    });
-    return;
-  }
-  await interaction.editReply({
-    components: buildPanel({
-      sessionId,
-      currentSource: updated.currentSource,
-      currentTarget: updated.currentTarget,
-      canSwap: canSwap(updated.currentSource, updated.lastDetectedSource),
-      expanded: updated.panelExpanded,
-    }),
-  });
-};
-
-const handleSourceSelect = async (
-  interaction: StringSelectMenuInteraction,
-  sessionId: string,
-  session: TranslationSession,
-  deps: PanelDeps,
-): Promise<void> => {
-  const chosen = interaction.values[0];
-  if (!chosen || !isValidSource(chosen)) {
-    await interaction.deferUpdate();
-    return;
-  }
-  await interaction.deferUpdate();
-  await rerunAndPaint(sessionId, { ...session, currentSource: chosen }, deps, interaction);
-};
-
-const handleTargetSelect = async (
-  interaction: StringSelectMenuInteraction,
-  sessionId: string,
-  session: TranslationSession,
-  deps: PanelDeps,
-): Promise<void> => {
-  const chosen = interaction.values[0];
-  if (!chosen || !isValidLang(chosen)) {
-    await interaction.deferUpdate();
-    return;
-  }
-  await interaction.deferUpdate();
-  await rerunAndPaint(sessionId, { ...session, currentTarget: chosen }, deps, interaction);
-};
-
-const handleSwap = async (
-  interaction: ButtonInteraction,
-  sessionId: string,
-  session: TranslationSession,
-  deps: PanelDeps,
-): Promise<void> => {
-  // Swap is disabled in the UI when this would be invalid; defend in code anyway.
-  const effectiveSource =
-    session.currentSource === 'auto' ? session.lastDetectedSource : session.currentSource;
-  if (!effectiveSource || !isValidLang(effectiveSource)) {
-    await interaction.deferUpdate();
-    return;
-  }
-  const swapped: TranslationSession = {
-    ...session,
-    currentSource: session.currentTarget,
-    currentTarget: effectiveSource,
-  };
-  await interaction.deferUpdate();
-  await rerunAndPaint(sessionId, swapped, deps, interaction);
-};
-
-const handleSave = async (
-  interaction: ButtonInteraction,
-  _sessionId: string,
-  session: TranslationSession,
-  deps: PanelDeps,
-): Promise<void> => {
-  await interaction.deferUpdate();
+const saveTarget = ({ interaction, sessionId, deps }: Click, session: TranslationSession): void => {
   const target = session.currentTarget;
-  if (!isValidLang(target)) return;
-
   if (isOwner(interaction.user.id, deps.config)) {
     deps.ownerPrefs.setTargetLanguage(target);
   } else {
     deps.users.setTargetLanguage(interaction.user.id, target);
   }
+  deps.sessions.update(sessionId, { savedTarget: target });
   log('info', 'panel.saved_target', { userId: interaction.user.id, target });
+};
 
-  // Don't re-translate, just append a confirmation to the existing message.
-  const existing = interaction.message.content;
-  const note = `\n\n_Default target saved: **${target.toUpperCase()}**_`;
-  // Avoid double-appending if user mashes Save: only append once.
-  const next = existing.includes('Default target saved') ? existing : existing + note;
-  await interaction.editReply({
-    content: next.slice(0, 2000),
-    components: [...interaction.message.components],
+/** Selects `next` and brings the message to it. */
+const handleSelection = async (
+  click: Click,
+  session: TranslationSession,
+  next: LanguagePair,
+): Promise<void> => {
+  const { interaction, sessionId, deps } = click;
+  const rev = session.selectionRev + 1;
+  deps.sessions.update(sessionId, {
+    currentSource: next.source,
+    currentTarget: next.target,
+    selectionRev: rev,
   });
+  // False once a newer selection exists or the session is gone.
+  const isLatest = (): boolean => deps.sessions.get(sessionId)?.selectionRev === rev;
+
+  try {
+    await interaction.deferUpdate();
+
+    if (next.source === next.target) {
+      const repainted = await paints.run(sessionId, async () => {
+        if (!isLatest()) return false;
+        await repaint(click);
+        return true;
+      });
+      if (repainted) {
+        await notify(
+          interaction,
+          `Source and target are both ${languageLabel(next.target)}. Pick a different one.`,
+        );
+      }
+      return;
+    }
+
+    const needsTranslation = await paints.run(sessionId, async () => {
+      if (!isLatest()) return false;
+      if (!isShown(deps.sessions.get(sessionId), next)) return true;
+      await repaint(click);
+      return false;
+    });
+    if (!needsTranslation) return;
+
+    const outcome = await deps.translateService({
+      text: session.originalText,
+      sourceLanguage: next.source,
+      targetLanguage: next.target,
+    });
+
+    if (!outcome.ok) {
+      log('warn', 'panel.translate_failed', { kind: outcome.kind });
+      if (await rollBack(click, isLatest)) await notify(interaction, outcome.message);
+      return;
+    }
+
+    await paints.run(sessionId, async () => {
+      if (isLatest()) await paintTranslation(click, next, outcome);
+    });
+  } catch (err: unknown) {
+    if (await rollBack(click, isLatest)) throw err; // the router reports it
+    log('warn', 'panel.superseded_click_failed', { err: errorText(err) });
+  }
+};
+
+/** Queued jobs only: writes the translation, then records it as shown. */
+const paintTranslation = async (
+  { interaction, sessionId, deps }: Click,
+  pair: LanguagePair,
+  outcome: TranslateSuccess,
+): Promise<void> => {
+  const session = deps.sessions.update(
+    sessionId,
+    outcome.detected ? { detectedSource: outcome.sourceLanguage } : {},
+  );
+  if (!session) return;
+  const payload = renderTranslation(outcome);
+  try {
+    await interaction.editReply({
+      content: payload.content,
+      embeds: payload.embeds ?? [],
+      components: panelFor(sessionId, session),
+    });
+  } catch (err: unknown) {
+    // Discord may have applied it and only the answer was lost.
+    deps.sessions.update(sessionId, { shownInDoubt: true });
+    throw err;
+  }
+  // A newer click may have arrived meanwhile; this is on screen regardless.
+  deps.sessions.update(sessionId, { shown: pair, shownInDoubt: false });
+};
+
+/** Queued jobs only: brings the controls in line with the session. */
+const repaint = async ({ interaction, sessionId, deps }: Click): Promise<void> => {
+  const session = deps.sessions.get(sessionId);
+  if (!session) return;
+  await interaction.editReply({ components: panelFor(sessionId, session) });
 };
 
 /**
- * Re-run the orchestrator with the updated session, update the session
- * store, and edit the ephemeral message with the new render + panel.
+ * Puts the selection back to what is on screen. Returns false, having done
+ * nothing, when the click no longer matters. A failed repaint is only logged:
+ * the caller has the original failure to report, and the next click repaints.
  */
-const rerunAndPaint = async (
+const rollBack = (click: Click, isLatest: () => boolean): Promise<boolean> =>
+  paints.run(click.sessionId, async () => {
+    const shown = click.deps.sessions.get(click.sessionId)?.shown;
+    if (!shown || !isLatest()) return false;
+    click.deps.sessions.update(click.sessionId, {
+      currentSource: shown.source,
+      currentTarget: shown.target,
+    });
+    try {
+      await repaint(click);
+    } catch (err: unknown) {
+      log('warn', 'panel.repaint_failed', { err: errorText(err) });
+    }
+    return true;
+  });
+
+/** Private answer to a click that is not acted on. */
+const refuse = async (interaction: MessageComponentInteraction, content: string): Promise<void> => {
+  await interaction.reply({ content, flags: MessageFlags.Ephemeral });
+};
+
+/** Private message next to the translation, once the click is acknowledged. */
+const notify = async (interaction: MessageComponentInteraction, content: string): Promise<void> => {
+  try {
+    await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
+  } catch (err: unknown) {
+    log('warn', 'panel.notify_failed', { err: errorText(err) });
+  }
+};
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const isShown = (session: TranslationSession | undefined, pair: LanguagePair): boolean =>
+  session !== undefined &&
+  !session.shownInDoubt &&
+  session.shown.source === pair.source &&
+  session.shown.target === pair.target;
+
+/** The language Swap would translate into, or null when it cannot. */
+const swappableSource = (session: TranslationSession): string | null => {
+  const source = session.currentSource === 'auto' ? session.detectedSource : session.currentSource;
+  return source !== null && isValidLang(source) && source !== session.currentTarget ? source : null;
+};
+
+export const panelFor = (
   sessionId: string,
-  next: TranslationSession,
-  deps: PanelDeps,
-  interaction: MessageComponentInteraction,
-): Promise<void> => {
-  const outcome = await deps.translateService(
-    next.currentSource === 'auto'
-      ? { text: next.originalText, targetLanguage: next.currentTarget }
-      : {
-          text: next.originalText,
-          sourceLanguage: next.currentSource,
-          targetLanguage: next.currentTarget,
-        },
-  );
-
-  if (!outcome.ok) {
-    log('warn', 'panel.translate_failed', { kind: outcome.kind });
-    await interaction.editReply({
-      content: outcome.message,
-      // Clear the previous translation's embeds — otherwise Discord keeps
-      // them under the error text.
-      embeds: [],
-      components: buildPanel({
-        sessionId,
-        currentSource: next.currentSource,
-        currentTarget: next.currentTarget,
-        canSwap: canSwap(next.currentSource, next.lastDetectedSource),
-        expanded: next.panelExpanded,
-      }),
-    });
-    return;
-  }
-
-  // Update the session with the (possibly new) detected source.
-  const updated = deps.sessions.update(sessionId, {
-    currentSource: next.currentSource,
-    currentTarget: next.currentTarget,
-    lastDetectedSource: outcome.sourceLanguage,
-  });
-  if (!updated) {
-    // Race with sweep — session expired between get and update.
-    await interaction.editReply({
-      content: 'Session expired mid-action. Right-click the message and run **Translate** again.',
-      embeds: [],
-      components: [],
-    });
-    return;
-  }
-
-  const payload = renderTranslation(outcome);
-  await interaction.editReply({
-    content: payload.content,
-    embeds: payload.embeds ?? [],
-    components: buildPanel({
-      sessionId,
-      currentSource: updated.currentSource,
-      currentTarget: updated.currentTarget,
-      canSwap: canSwap(updated.currentSource, updated.lastDetectedSource),
-      expanded: updated.panelExpanded,
-    }),
-  });
-};
-
-const canSwap = (source: string, lastDetectedSource: string | null): boolean => {
-  if (source === 'auto') {
-    return lastDetectedSource !== null && isValidLang(lastDetectedSource);
-  }
-  return isValidLang(source);
-};
-
-export const initialPanelFor = (params: {
-  readonly sessionId: string;
-  readonly currentSource: string;
-  readonly currentTarget: string;
-  readonly detectedSource: string | null;
-}): ReturnType<typeof buildPanel> =>
+  session: TranslationSession,
+): ReturnType<typeof buildPanel> =>
   buildPanel({
-    sessionId: params.sessionId,
-    currentSource: params.currentSource,
-    currentTarget: params.currentTarget,
-    canSwap: canSwap(params.currentSource, params.detectedSource),
-    expanded: false, // Panel starts collapsed; user opens it via the ⚙ toggle.
+    sessionId,
+    currentSource: session.currentSource,
+    currentTarget: session.currentTarget,
+    canSwap: swappableSource(session) !== null,
+    targetSaved: session.savedTarget === session.currentTarget,
+    expanded: session.panelExpanded,
   });

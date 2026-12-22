@@ -44,6 +44,8 @@ export interface Op {
   readonly payload: unknown;
   succeed(): Promise<void>;
   fail(err?: Error): Promise<void>;
+  /** The server acted on the request, but its answer never came back. */
+  loseResponse(): Promise<void>;
 }
 
 export interface MessagePayload {
@@ -157,6 +159,10 @@ export const createHarness = (options: HarnessOptions = {}) => {
           settle(() => {
             reject(err);
           })(),
+        loseResponse: settle(() => {
+          effect();
+          reject(new Error(`${kind} timed out`));
+        }),
       };
       pending.push(op);
     });

@@ -19,4 +19,7 @@ export const SUPPORTED_LANG_CODES: readonly string[] = SUPPORTED_LANGS.map((l) =
 
 export const isValidLang = (v: string): boolean => SUPPORTED_LANGS.some((l) => l.value === v);
 
+export const languageLabel = (code: string): string =>
+  SUPPORTED_LANGS.find((l) => l.value === code)?.label ?? code;
+
 export const isValidSource = (v: string): boolean => v === 'auto' || isValidLang(v);

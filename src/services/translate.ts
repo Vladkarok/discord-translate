@@ -17,6 +17,7 @@
 import {
   PlaceholderIntegrityError,
   fromHtmlPayload,
+  hasTranslatableText,
   protect,
   rehydrate,
   toHtmlPayload,
@@ -51,6 +52,7 @@ export interface TranslateSuccess {
 
 export type TranslateFailureKind =
   | 'empty_input'
+  | 'nothing_to_translate'
   | 'quota_exceeded'
   | 'unsupported_language'
   | 'auth_error'
@@ -69,6 +71,7 @@ export interface TranslateFailure {
 // the project number, so they go to the log (`detail`) and never to Discord.
 const FAILURE_TEXT: Record<TranslateFailureKind, string> = {
   empty_input: 'That message has no text to translate.',
+  nothing_to_translate: 'There is nothing to translate here.',
   quota_exceeded: 'Monthly translation quota reached. Try again next month.',
   unsupported_language: 'The translation service does not support this language pair.',
   auth_error: 'The translation service rejected the API key. Please tell the bot owner.',
@@ -121,6 +124,9 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
 
     // Protect non-translatable spans.
     const { masked, originals } = protect(req.text);
+    if (!hasTranslatableText(masked)) {
+      return failure('nothing_to_translate');
+    }
 
     // Normalize auto-detect: callers pass either `'auto'` or `undefined`.
     // One representation from here down — `undefined` internally, `'auto'`

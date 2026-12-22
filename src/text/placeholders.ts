@@ -53,6 +53,10 @@ export const protect = (text: string): MaskedText => {
   return { masked, originals };
 };
 
+/** Whether masked text has any letters left outside its placeholders. */
+export const hasTranslatableText = (masked: string): boolean =>
+  /\p{L}/u.test(masked.replace(PLACEHOLDER_RE, ''));
+
 export type RehydrateError =
   | { kind: 'missing'; missing: readonly number[] }
   | { kind: 'duplicate'; index: number }

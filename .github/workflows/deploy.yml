@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Image tag to deploy (must already exist in GHCR). Default 'latest' redeploys the latest pushed image."
-        required: false
-        default: 'latest'
+        description: 'Commit SHA to deploy, short or full. Its image must already exist in GHCR.'
+        required: true
+        type: string
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -25,8 +25,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    name: CI
+    if: github.repository == 'Vladkarok/discord-translate' && github.event_name == 'push'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  # No status function in this condition, so a failed check skips the build.
   build:
     name: Build and push image
+    needs: [check]
     if: github.repository == 'Vladkarok/discord-translate' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -43,10 +52,7 @@ jobs:
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           SHORT_SHA="${GITHUB_SHA::7}"
           BASE="ghcr.io/${OWNER}/discord-translate"
-          echo "REPO_OWNER_LC=${OWNER}" >> "$GITHUB_ENV"
-          echo "IMAGE_TAG=${SHORT_SHA}" >> "$GITHUB_ENV"
-          echo "IMAGE_SHA=${BASE}:${SHORT_SHA}" >> "$GITHUB_ENV"
-          echo "IMAGE_LATEST=${BASE}:latest" >> "$GITHUB_ENV"
+          echo "image=${BASE}:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "image_tag=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Login to GHCR
@@ -64,44 +70,33 @@ jobs:
         with:
           context: .
           push: true
-          tags: |
-            ${{ env.IMAGE_SHA }}
-            ${{ env.IMAGE_LATEST }}
+          tags: ${{ steps.vars.outputs.image }}
           platforms: linux/amd64
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # A manual dispatch skips check and build, so this needs a status function to
+  # run at all. `!cancelled()` rather than `always()`: cancelling the run must
+  # stop the deploy too.
   deploy:
     name: Deploy to VPS
     if: |
-      always() && github.repository == 'Vladkarok/discord-translate' && (
-        (github.event_name == 'push' && needs.build.result == 'success') ||
+      !cancelled() && github.repository == 'Vladkarok/discord-translate' && (
+        (github.event_name == 'push' && needs.check.result == 'success' && needs.build.result == 'success') ||
         github.event_name == 'workflow_dispatch'
       )
     runs-on: [self-hosted, Linux, X64, disctrans]
-    needs: [build]
+    needs: [check, build]
     permissions:
       contents: read
       packages: read
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve image tag
-        run: |
-          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.image_tag }}"
-          else
-            TAG="${{ needs.build.outputs.image_tag }}"
-          fi
-          echo "REPO_OWNER_LC=${OWNER}" >> "$GITHUB_ENV"
-          echo "IMAGE_TAG=${TAG}" >> "$GITHUB_ENV"
-
       - name: Deploy
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO_OWNER: ${{ env.REPO_OWNER_LC }}
-          IMAGE_TAG: ${{ env.IMAGE_TAG }}
+          IMAGE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.image_tag || needs.build.outputs.image_tag }}
           DEPLOY_SSH_ALIAS: disctrans-vprojects
           DEPLOY_APP_DIR: /home/vladkarok/apps/discord-translate
-        run: bash scripts/deploy.sh
+        run: REPO_OWNER="${GITHUB_REPOSITORY_OWNER,,}" bash scripts/deploy.sh

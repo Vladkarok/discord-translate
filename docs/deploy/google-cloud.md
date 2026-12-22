@@ -76,6 +76,10 @@ GOOGLE_MONTHLY_CHAR_LIMIT=500000
 want to allow paid overflow (don't, in v1), raise this and live with
 the consequences.
 
+After changing the limit, run `docker compose up -d`. The new limit
+applies to the current month at once, and the characters already used
+still count.
+
 ## Cost expectations at v1 scale
 
 - ~10 messages translated per evening, 30 evenings, 3 users
@@ -88,7 +92,8 @@ the consequences.
 
 | Symptom | Likely cause |
 |---|---|
-| Bot logs `provider.error kind=auth` | API key invalid, revoked, or missing the Cloud Translation API in its restrictions list |
-| Bot logs `provider.error kind=quota_exceeded` | You hit GCP-side quota (rare under free tier); reduce `GOOGLE_MONTHLY_CHAR_LIMIT` and investigate why local accounting drifted |
+| Bot logs `translate.refunded` with `"kind":"auth"` | API key invalid, revoked, or missing the Cloud Translation API in its restrictions list. `detail` holds Google's own message |
+| Bot logs `translate.refunded` with `"kind":"rate_limited"` | Google refused the call because of a quota on its side, or too many requests at once. See `detail`. If the monthly quota is used up, reduce `GOOGLE_MONTHLY_CHAR_LIMIT` and investigate why local accounting drifted |
+| Bot logs `translate.quota_exceeded` | The local limit `GOOGLE_MONTHLY_CHAR_LIMIT` is reached. The bot did not call Google |
 | `/quota status` keeps showing 0 | Reservation rollback bug (file a bug) or no calls have succeeded yet |
 | GCP Console shows charges | Set up the budget alert in step 4; check whether `GOOGLE_MONTHLY_CHAR_LIMIT` matches the free-tier ceiling |

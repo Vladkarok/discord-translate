@@ -94,8 +94,9 @@ to 120 seconds for `bot.ready`, and checks 10 seconds later that the bot
 is still up. A redeploy of the same tag also recreates the container, so
 expect a few seconds of downtime.
 
-Keep `LOG_LEVEL` at `info` or `debug`. With `warn` or `error` the bot
-does not print `bot.ready`, and every deploy fails.
+The bot prints `bot.ready` at every `LOG_LEVEL`. Older images print it
+only at `info` or `debug`, so use one of those before you roll back to
+an image from before that change.
 
 If the health check fails, the workflow fails and the new version stays in
 place. The Actions output is public, so it shows the container state but
@@ -229,10 +230,10 @@ archive readable only by you; keep copies just as private.
 |---|---|---|
 | Container restart loop | `docker compose logs bot \| tail -50` | `.env` missing a required var → fail-fast Zod message tells you which |
 | `unable to open database file` | logs above | Compose was using a bind mount with wrong ownership. Current `docker-compose.yml` uses a named volume; pull latest |
-| `provider.error kind=auth` | logs | `GOOGLE_TRANSLATE_API_KEY` wrong/revoked/not scoped to Translation API |
+| `translate.refunded` with `"kind":"auth"` | `detail` in the same log line | `GOOGLE_TRANSLATE_API_KEY` wrong/revoked/not scoped to Translation API |
 | Discord commands missing in client | client devtools / `Ctrl+R` | Cache stale — refresh client. If still missing after refresh, check `commands.registered` log line on last boot |
 | Bot answers but translation panel doesn't toggle | logs | Session expired — TTL is 20 min. Right-click message, run Translate again |
-| `/quota status` says characters_used near limit | n/a | Monthly billing window resets on the first of each calendar month UTC. Until then, the bot refuses to call Google |
+| `/quota status` says characters_used near limit | n/a | Monthly billing window resets on the first of each calendar month UTC. At the limit, the bot refuses to call Google until then. To change the limit, edit `GOOGLE_MONTHLY_CHAR_LIMIT` and run `docker compose up -d` |
 
 ## Logs format
 
@@ -245,13 +246,27 @@ docker compose logs bot | grep '"msg":"translate.'
 # Errors only
 docker compose logs bot | grep '"level":"error"'
 
-# Quota events
-docker compose logs bot | grep 'quota\|provider_usage\|google'
+# Calls that Google refused or that failed
+docker compose logs bot | grep 'translate.refunded\|translate.kept_reservation'
+
+# Requests refused by the local monthly limit
+docker compose logs bot | grep 'translate.quota_exceeded'
 ```
 
+| Event | Meaning |
+|---|---|
+| `translate.success` | A translation, including one from the panel. `billed` is the number of characters charged; `fromCache` is true when Google was not called |
+| `translate.refunded` | Google rejected the call, so the characters went back to the local quota |
+| `translate.kept_reservation` | The call failed in a way that Google may still bill, such as a timeout. The characters stay counted |
+| `translate.failed`, `panel.translate_failed` | What the user was told, for example `auth_error`. The second one is a change made in the panel |
+
+`translate.refunded` and `translate.kept_reservation` carry the reason in
+`kind` and Google's own message in `detail`.
+
 The logger never writes message bodies. Logged fields are user IDs,
-language codes, character counts, and billing categories. Remove the user
-IDs before you share logs in an issue.
+language codes, character counts, and billing categories. Google's
+`detail` text can include your server IP or project number. Remove it and
+the user IDs before you share logs in an issue.
 
 ## Hardening (optional)
 

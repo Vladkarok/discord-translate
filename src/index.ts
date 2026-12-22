@@ -7,7 +7,7 @@
  *   3. Build repositories (users, owner_prefs, provider_usage,
  *      translation_cache), provider adapter, translation service,
  *      in-memory session store.
- *   4. Prune cache entries older than 30 days.
+ *   4. Prune cache entries older than 30 days (repeated daily).
  *   5. Register global commands unless SKIP_COMMAND_REGISTRATION=true.
  *   6. Build discord.js Client (zero intents).
  *   7. Attach interaction router with all deps injected.

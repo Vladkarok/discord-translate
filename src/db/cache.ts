@@ -1,17 +1,19 @@
 /**
- * Translation cache repository (hash-only by default).
+ * Translation cache repository.
  *
  * Key composition: `sha256(provider|source|target|maskedText)`. The
- * masked text already has mentions/URLs/code replaced with ⟦N⟧
- * placeholders — so the cache value (the provider's response, also
- * containing ⟦N⟧) is itself placeholder-only. No raw user content lands
- * on disk unless `CACHE_STORE_SOURCE_TEXT=true` flips the opt-in.
+ * masked text has mentions/URLs/code replaced with ⟦N⟧ placeholders.
+ *
+ * Privacy: the translation is stored as readable text, with only those
+ * spans masked, and is therefore part of every database backup. The original
+ * message is stored as a hash; `CACHE_STORE_SOURCE_TEXT=true` stores its
+ * masked text as well.
  *
  * Different users sending the same masked text get the same key,
  * deduplicating across the whole bot (correct because translation is
  * not user-specific).
  *
- * Retention: 30 days. `prune()` runs once on boot.
+ * Retention: 30 days. `prune()` runs on boot and then daily.
  */
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { createHash } from 'node:crypto';

@@ -1,7 +1,6 @@
 /**
  * Translate message-context handler.
  *
- * M4 changes:
  *   - Resolves the initial target language from the user's saved
  *     preference (owner_prefs for owner, users.target_language for
  *     friends), then Discord locale, then config default.

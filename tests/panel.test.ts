@@ -439,6 +439,19 @@ describe('rule 9: source and target the same', () => {
     await h.click(screen, 'tgt', { value: 'uk' }).done;
     expect(screen.content).toContain('result en-uk');
   });
+
+  it('says nothing once a different language has been picked', async () => {
+    const screen = await openPanel();
+    h.held.add('deferUpdate');
+    const older = h.click(screen, 'src', { value: 'en' });
+    const newer = h.click(screen, 'tgt', { value: 'uk' });
+    await h.next('deferUpdate').succeed();
+    await h.next('deferUpdate').succeed();
+    await Promise.all([older.done, newer.done]);
+
+    expect(older.sent.map((s) => s.method)).toEqual(['deferUpdate']);
+    expect(screen.content).toContain('result en-uk');
+  });
 });
 
 describe('rule 10: back to what is shown', () => {

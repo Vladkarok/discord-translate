@@ -71,12 +71,15 @@ The most useful optional ones:
 |---|---|---|
 | `GOOGLE_MONTHLY_CHAR_LIMIT` | `500000` | Local hard-stop; matches GCP's free monthly credit |
 | `DEFAULT_TARGET_LANGUAGE` | `en` | Fallback target when no per-user preference and locale doesn't map |
-| `CACHE_STORE_SOURCE_TEXT` | `false` | Default is **hash-only** caching. Flip to `true` only for debugging |
+| `CACHE_STORE_SOURCE_TEXT` | `false` | Also store the original text in the cache. Flip to `true` only for debugging |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `SKIP_COMMAND_REGISTRATION` | `false` | Skip the Discord PUT during fast dev iteration |
 
-The bot never logs message content. Cached entries store a SHA-256
-hash of the input text by default, never the text itself.
+The bot never logs message content. The database does hold some: the
+cache keeps every translation in readable form for 30 days, and backups
+contain a copy of it. Of the original text it keeps only a SHA-256 hash,
+unless you set `CACHE_STORE_SOURCE_TEXT=true`. Mentions, links and code
+are cached as numbered placeholders.
 
 ---
 
@@ -102,6 +105,12 @@ on repeats.
 
 ## Operations
 
+These commands are for a bot you run from a clone. Production runs
+published images instead. Every push to `master` deploys, except pushes
+that change only docs. See
+[Production](docs/deploy/vps.md#production-deployment) for its layout and
+the rollback steps.
+
 ### View logs
 
 ```bash
@@ -118,6 +127,9 @@ bodies.
 ```bash
 docker compose restart bot       # quick restart, keeps the volume
 ```
+
+A restart does not read `.env` again. After editing it, run
+`docker compose up -d`.
 
 ### Update the bot
 
@@ -138,9 +150,9 @@ counters, and cache survive across rebuilds (they live in the
 ```
 
 Creates a tar.gz of the named volume's contents. Run from cron daily
-if you care about the friend allowlist + saved preferences. The
-translation cache is rebuildable from re-translates so it's
-backup-optional.
+if you care about the friend allowlist + saved preferences. The archive
+also contains the readable translations of the last 30 days, so store it
+somewhere private. If a backup fails, the previous file stays as it was.
 
 ### Restore SQLite
 
@@ -149,6 +161,9 @@ docker compose down
 ./scripts/restore-sqlite.sh ./backups/dt-20260601.tgz
 docker compose up -d
 ```
+
+The script checks the archive before it changes anything, and refuses to
+run while the bot is up.
 
 The bot validates the schema on boot (`CREATE TABLE IF NOT EXISTS`),
 so a restored older snapshot is forward-compatible across normal

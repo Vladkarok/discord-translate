@@ -26,6 +26,9 @@ coverage/
 .env.local
 .env.*.local
 data/
+backups/
+*.tgz
+*.tgz.tmp.*
 *.sqlite
 *.sqlite-journal
 *.sqlite-shm

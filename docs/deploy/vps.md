@@ -4,6 +4,10 @@ What this doc covers: getting the bot running on a small Linux VPS
 with Docker, keeping it running, updating it, and backing up the
 SQLite state.
 
+There are two ways to run it. **First deploy** and **Update** build the
+image from a clone on the VPS. [Production](#production-deployment) runs
+images that GitHub Actions publishes and has no clone.
+
 Tested on Debian 12 and Ubuntu 24.04. Should work on any distro with
 Docker Engine 24+ and the Compose plugin.
 
@@ -60,13 +64,86 @@ docker compose logs --tail=50 bot
 Volume `bot-data` persists across rebuilds, so allowlist, saved
 preferences, quota counter, and cache survive.
 
+## Production deployment
+
+A push to `master` starts the Deploy workflow. It runs CI, builds the
+image, and then deploys it over SSH with `scripts/deploy.sh`. Each step
+needs the one before it to succeed. Pushes that change only the paths in
+`paths-ignore` in `deploy.yml` (docs, README, agent files) start nothing.
+
+### What is on the VPS
+
+The app directory is `DEPLOY_APP_DIR` in `deploy.yml`:
+
+| Path | What it is |
+|---|---|
+| `.env` | Settings and secrets. You create it once; deploys never change it |
+| `docker-compose.yml` | Replaced by every deploy, with the image tag written into it |
+| `.deployed-tags` | Tags that passed the health check, newest last. The first one is what ran before the file existed |
+| `scripts/` | Backup and restore scripts, replaced by every deploy |
+
+`docker-compose.override.yml` must not be there. It tells Compose to
+build from source, and there is no source.
+
+### What a deploy does
+
+It pulls the image first. If that fails, the running bot is not touched.
+Then it replaces `docker-compose.yml`, recreates the container, waits up
+to 120 seconds for `bot.ready`, and checks 10 seconds later that the bot
+is still up. A redeploy of the same tag also recreates the container, so
+expect a few seconds of downtime.
+
+Keep `LOG_LEVEL` at `info` or `debug`. With `warn` or `error` the bot
+does not print `bot.ready`, and every deploy fails.
+
+If the health check fails, the workflow fails and the new version stays in
+place. The Actions output shows the container state but no bot logs,
+because it is public. Read the logs on the VPS:
+
+```bash
+docker compose logs --tail 100 bot
+```
+
+### Change a setting
+
+Edit `.env` in the app directory, then:
+
+```bash
+docker compose up -d
+```
+
+This recreates the container if `.env` changed. `docker compose restart`
+is not enough, because it keeps the old values.
+
+### Roll back
+
+Pick a tag from `.deployed-tags`, then run this on your workstation:
+
+```bash
+gh workflow run deploy.yml -f image_tag=<sha>
+```
+
+This skips CI and the build, and deploys the existing image. The deploy
+keeps the images of the last three healthy tags on the VPS. Older ones
+are pulled again from GHCR.
+
+If GitHub Actions is not available, edit the tag at the end of the
+`image:` line in `docker-compose.yml` on the VPS, then run
+`docker compose up -d`. This works without a registry login for the tags
+that are still on the VPS. `docker images` shows them. The next deploy
+overwrites the edit.
+
+Do not use the `latest` tag in GHCR. The workflow stopped publishing it,
+so it points to an old image. Deploys accept only commit SHAs.
+
 ## Daily ops
 
 ```bash
 docker compose ps                          # is it running?
 docker compose logs -f bot                  # follow logs
 docker compose logs --tail=200 bot          # recent logs
-docker compose restart bot                  # bounce without rebuild
+docker compose restart bot                  # bounce; does not read .env again
+docker compose up -d                        # apply .env changes
 docker compose stop bot                     # stop (volume stays)
 docker compose down                         # stop + remove container (volume stays)
 docker compose down -v                      # ALSO delete the named volume — DESTRUCTIVE
@@ -75,23 +152,57 @@ docker compose down -v                      # ALSO delete the named volume — D
 ## Backups
 
 The bot owns one piece of stateful data: the SQLite file inside the
-`bot-data` named volume. Two scripts in `scripts/` automate this.
+`bot-data` named volume. Two scripts in `scripts/` automate this. Run
+them from the clone, or from the app directory in production.
 
 ```bash
 # Snapshot
 ./scripts/backup-sqlite.sh ./backups/dt-$(date +%Y%m%d-%H%M).tgz
+```
 
-# Cron daily at 04:00
+For a daily backup at 04:00, create the directory first. Cron opens the
+log file before the script runs, so without the directory the job never
+starts.
+
+```bash
+mkdir -p backups
 crontab -e
+# Add this line, with your own directory:
 0 4 * * * cd $HOME/discord-translate && ./scripts/backup-sqlite.sh ./backups/dt-$(date +\%Y\%m\%d).tgz >> ./backups/cron.log 2>&1
 ```
 
-Restore (stops the bot during the swap):
+Nothing deletes old backups or copies them off the VPS. Set up both
+yourself.
+
+The script writes to a temporary file and replaces the output only when
+the archive is complete. It copies the live database, so a write at the
+wrong moment can still make that copy inconsistent. For a guaranteed good
+copy, run `docker compose stop bot` before it and `docker compose start
+bot` after it.
+
+Both scripts expect the database at `/data/bot.sqlite`, so leave
+`DATABASE_PATH` at its default. They use the volume
+`discord-translate_bot-data`. Compose takes the first part of that name
+from the directory name, so set `DT_VOLUME_NAME` if yours differs.
+
+Restore, with the bot stopped:
 
 ```bash
 docker compose down
 ./scripts/restore-sqlite.sh ./backups/dt-20260601.tgz
 docker compose up -d
+```
+
+The restore script refuses to run while a container uses the volume. It
+also refuses a damaged archive, or one without `./bot.sqlite` at the top
+level, before it changes anything.
+
+Archives made with the old `docker run ... tar` command from the header
+of `docker-compose.yml` have the database in `data/`. Repack them first:
+
+```bash
+mkdir old && tar -xzf old-backup.tgz -C old
+tar -czf repacked.tgz -C old/data .
 ```
 
 What's in a backup:
@@ -101,8 +212,12 @@ What's in a backup:
 - `owner_prefs` — your saved default target
 - `provider_usage` — running monthly character count (resets next
   billing month)
-- `translation_cache` — hash-only cached translations (rebuildable;
-  losing this only costs a few extra Google calls)
+- `translation_cache` — readable translations from the last 30 days, with
+  a hash of each original (rebuildable; losing this only costs a few
+  extra Google calls)
+
+The translations are parts of private conversations. The script makes the
+archive readable only by you; keep copies just as private.
 
 ## Troubleshooting
 
@@ -131,8 +246,8 @@ docker compose logs bot | grep 'quota\|provider_usage\|google'
 ```
 
 The logger never writes message bodies. Logged fields are user IDs,
-language codes, character counts, billing categories, and latencies —
-private enough to share when filing an issue.
+language codes, character counts, and billing categories. Remove the user
+IDs before you share logs in an issue.
 
 ## Hardening (optional)
 
@@ -141,8 +256,9 @@ private enough to share when filing an issue.
   Default-deny inbound is safe.
 - **Non-root container:** already the case (Dockerfile uses
   `USER node`).
-- **Updates:** GitHub watcher → `git pull && docker compose up --build -d`,
-  or just check weekly.
-- **Token rotation:** rotate `DISCORD_TOKEN` in the Developer Portal
-  and update `.env` if you suspect leak. Bot reconnects on next
-  restart. Same for `GOOGLE_TRANSLATE_API_KEY`.
+- **Updates (clone only):** GitHub watcher → `git pull && docker compose
+  up --build -d`, or just check weekly.
+- **Token rotation:** if you suspect a leak, reset `DISCORD_TOKEN` in the
+  Developer Portal, update `.env`, and run `docker compose up -d`. A plain
+  `docker compose restart` keeps using the revoked token. Do the same for
+  `GOOGLE_TRANSLATE_API_KEY` in the Google Cloud console.

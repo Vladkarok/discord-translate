@@ -18,8 +18,9 @@ DMs after a user install.
 1. Sidebar → **Bot** → **Reset Token** → confirm.
 2. Copy the token immediately (it's shown once) → this is
    `DISCORD_TOKEN` for your `.env`.
-3. **Public Bot** can stay on or off — irrelevant for user-installed
-   apps with a private allowlist.
+3. Leave **Public Bot** on. Discord does not allow the install link
+   from section 3 without it. Being installable gives nobody access:
+   the bot refuses everyone who is not the owner or on the allowlist.
 4. **Privileged Gateway Intents:** leave **all three off**
    (Presence, Server Members, Message Content). This bot uses
    message-context commands, which deliver the target message in

@@ -167,6 +167,17 @@ describe('panel ownership', () => {
 });
 
 describe('cache and quota through the router', () => {
+  it('logs panel translations like first ones', async () => {
+    const logs = captureLogs();
+    const { screen, done } = h.translate();
+    await done;
+    await h.click(screen, 'tgt', { value: 'uk' }).done;
+    expect(logs.filter((l) => l.msg === 'translate.success')).toMatchObject([
+      { target: 'en', fromCache: false },
+      { target: 'uk', fromCache: false },
+    ]);
+  });
+
   it('keeps cached translations apart by source and target', async () => {
     const { screen, done } = h.translate();
     await done;

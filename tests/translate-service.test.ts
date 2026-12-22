@@ -1,16 +1,17 @@
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { createTranslationCacheRepository } from '../src/db/cache.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { createProviderUsageRepository } from '../src/db/provider-usage.js';
-import { ProviderError } from '../src/providers/types.js';
+import { ProviderError, type ProviderErrorKind } from '../src/providers/types.js';
 import type {
   TranslateInput,
   TranslateResult,
   TranslationProvider,
 } from '../src/providers/types.js';
 import { createTranslateService } from '../src/services/translate.js';
+import { captureLogs } from './helpers/logs.js';
 
 const LIMIT = 10_000;
 
@@ -64,6 +65,7 @@ describe('translate service', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     db.close();
   });
 
@@ -168,5 +170,64 @@ describe('translate service', () => {
 
     const outcome = await service({ text: 'hi <@123>', targetLanguage: 'en' });
     expect(outcome).toMatchObject({ ok: false, kind: 'placeholder_corruption' });
+  });
+
+  describe('provider failures', () => {
+    const RAW = 'Requests from 203.0.113.7 to project 4242 are blocked. ' + 'x'.repeat(400);
+
+    it.each<[ProviderErrorKind, string, string]>([
+      ['auth', 'auth_error', 'translate.refunded'],
+      ['unsupported_language', 'unsupported_language', 'translate.refunded'],
+      ['pre_send_validation', 'unknown_error', 'translate.refunded'],
+      ['rate_limited', 'rate_limited', 'translate.refunded'],
+      ['transient', 'transient_error', 'translate.kept_reservation'],
+      ['unknown', 'unknown_error', 'translate.kept_reservation'],
+    ])('%s is shown as %s, with the raw reason only in the log', async (kind, shown, event) => {
+      const logs = captureLogs();
+      const { provider } = echoProvider(() => Promise.reject(new ProviderError(kind, RAW)));
+      const outcome = await buildService(provider)({ text: 'hello', targetLanguage: 'en' });
+
+      expect(outcome).toMatchObject({ ok: false, kind: shown });
+      if (outcome.ok) return;
+      expect(outcome.message).not.toBe('');
+      expect(outcome.message).not.toContain('203.0.113.7');
+      expect(logs.find((l) => l.msg === event)).toMatchObject({ kind, detail: RAW.slice(0, 300) });
+    });
+  });
+
+  it('logs every success with what it cost and where it came from', async () => {
+    const logs = captureLogs();
+    const service = buildService(echoProvider().provider);
+    await service({ text: 'hello', targetLanguage: 'en' });
+    await service({ text: 'hello', targetLanguage: 'en' });
+
+    expect(logs.filter((l) => l.msg === 'translate.success')).toMatchObject([
+      { provider: 'fake', source: 'fr', target: 'en', billed: 5, fromCache: false },
+      { provider: 'fake', source: 'fr', target: 'en', billed: 0, fromCache: true },
+    ]);
+  });
+
+  it('returns a paid translation even when it cannot be cached', async () => {
+    const logs = captureLogs();
+    const cache = createTranslationCacheRepository(db);
+    const service = createTranslateService({
+      provider: echoProvider().provider,
+      usage: createProviderUsageRepository(db),
+      cache: {
+        ...cache,
+        put: () => {
+          throw new Error('disk full');
+        },
+      },
+      providerMonthlyLimit: LIMIT,
+      storeSourceText: false,
+    });
+
+    const outcome = await service({ text: 'hello', targetLanguage: 'en' });
+    expect(outcome).toMatchObject({ ok: true, translatedText: 'hello' });
+    expect(logs.find((l) => l.msg === 'translate.cache_put_failed')).toMatchObject({
+      level: 'warn',
+      err: 'disk full',
+    });
   });
 });

@@ -49,3 +49,5 @@ Read on demand (look up "when did we decide X?"), not loaded on every
 2026-06-11 · ECC plugin uninstalled machine-wide; repo docs keep the generic "repo protocol wins over vendor machinery" rule, drop ECC-specific naming · docs/agent/sessions/2026-06-11-193852-claude-config-cleanup-ecc-removal.md
 2026-06-12 · Code-review pass: fail-closed /quota, ⟦N⟧ masking, languages.ts single source, v1.0.0, CI gates on 66-case vitest suite · sessions/2026-06-12-001455-claude-code-review-fixes-tests.md
 2026-12-16 · Dependency refresh = patch/minor only inside current majors (PR #2, rebase merge); Node 22 base, eslint 9 and GitHub Actions majors go in separate PRs · docs/agent/sessions/2026-12-17-000305-claude-dependency-refresh.md
+2026-12-22 · Deploys take commit SHAs only (no `latest`), gated on CI and `bot.ready`; rollback stays manual · docs/agent/sessions/2026-12-22-021242-claude-review-fixes-shipped.md
+2026-12-22 · Public repo with a self-hosted runner: PRs from collaborators only, approval for all external workflow runs · docs/agent/sessions/2026-12-22-021242-claude-review-fixes-shipped.md

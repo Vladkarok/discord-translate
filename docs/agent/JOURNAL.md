@@ -80,3 +80,12 @@ Entry format:
 - Decision: majors (Node 22, eslint 9, GitHub Actions) deferred to
   separate PRs; PR #1 superseded and closed.
 - see: docs/agent/sessions/2026-12-17-000305-claude-dependency-refresh.md
+
+## 2026-12-22 02:12 claude review-fixes-shipped
+
+- Full project review by Opus 5.6; fixes merged as PR #3 (deploy, backup,
+  docs) and PR #4 (bot). Prod on `:fa780a5`, tests 66 → 306.
+- Decision: deploys take SHAs only and wait for CI and `bot.ready`; PRs
+  limited to collaborators because of the self-hosted runner.
+- Live Discord checks are still open.
+- see: docs/agent/sessions/2026-12-22-021242-claude-review-fixes-shipped.md

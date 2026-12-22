@@ -15,8 +15,12 @@
 #     alpine sh -c "cd / && tar xzf /backup/bot-data.tgz"
 services:
   bot:
-    build: .
+    # scripts/deploy.sh replaces the whole ${...} expression with a commit SHA
+    # in the copy it sends to the VPS.
     image: ghcr.io/vladkarok/discord-translate:${IMAGE_TAG:-dev}
+    # Without an init process node runs as PID 1 and ignores SIGTERM until
+    # the bot has installed its own handler.
+    init: true
     restart: unless-stopped
     env_file: .env
     volumes:

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Fake ssh: runs the remote command locally, as the login shell would.
+set -euo pipefail
+echo "ssh" >> "$FAKE_STATE/calls.log"
+HOME="$FAKE_HOME" exec bash -c "$2"

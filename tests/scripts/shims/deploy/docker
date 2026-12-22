@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Fake docker for the deploy tests. One container lives in $FAKE_STATE:
+#   tag, status, restarts, exit   what `docker inspect` reports
+#   bot.log                       what `docker logs` prints
+#   images                        this repo's local tags, one per line
+#   inspects                      number of health checks since `up`
+# FAKE_MODE picks what the new container does; FAKE_DRAIN_STDIN=1 makes every
+# call except the login read all of its stdin.
+set -euo pipefail
+
+mode="${FAKE_MODE:-ok}"
+put() { echo "$2" > "$FAKE_STATE/$1"; }
+get() { cat "$FAKE_STATE/$1"; }
+
+echo "docker $*" >> "$FAKE_STATE/calls.log"
+
+if [ "$1" = login ]; then
+  cat > "$FAKE_STATE/login-token"
+  echo "$DOCKER_CONFIG" > "$FAKE_STATE/docker-config-path"
+  echo '{"auths":{"fake":{}}}' > "$DOCKER_CONFIG/config.json"
+  exit 0
+fi
+if [ "${FAKE_DRAIN_STDIN:-}" = 1 ]; then cat >/dev/null; fi
+
+file_tag() { sed -n 's/^ *image: .*:\([^:]*\)$/\1/p' "$1"; }
+
+start_container() {
+  put tag "$(file_tag docker-compose.yml)"
+  put status running
+  put restarts 0
+  put exit 0
+  put inspects 0
+  # A real start line carries no user ID; later lines do. Put one first so
+  # that any printed bot log is caught.
+  echo '{"level":"info","msg":"translate.success","userId":"FAKE-USER-ID"}' > "$FAKE_STATE/bot.log"
+  case "$mode" in
+    ok | crash-after-ready | images-fails) echo '{"level":"info","msg":"bot.ready"}' >> "$FAKE_STATE/bot.log" ;;
+    ready-long-log)
+      echo '{"level":"info","msg":"bot.ready"}' >> "$FAKE_STATE/bot.log"
+      yes '{"level":"info","msg":"filler","userId":"FAKE-USER-ID"}' | head -n 50000 >> "$FAKE_STATE/bot.log" || true
+      ;;
+  esac
+}
+
+case "$1" in
+  compose)
+    shift
+    file=docker-compose.yml
+    if [ "$1" = -f ]; then
+      file="$2"
+      shift 2
+    fi
+    case "$1" in
+      pull)
+        if [ "$mode" = pull-fails ]; then
+          echo "manifest unknown" >&2
+          exit 1
+        fi
+        file_tag "$file" >> "$FAKE_STATE/images"
+        ;;
+      up)
+        if [ "$mode" = up-fails ]; then exit 1; fi
+        # Compose keeps an unchanged container unless told to recreate it.
+        if [[ " $* " == *" --force-recreate "* ]] || [ ! -f "$FAKE_STATE/tag" ] ||
+          [ "$(get tag)" != "$(file_tag "$file")" ]; then
+          start_container
+        fi
+        ;;
+      ps) if [ -f "$FAKE_STATE/tag" ]; then echo fake-cid; fi ;;
+    esac
+    ;;
+  inspect)
+    format="$3"
+    if [[ "$format" == *RestartCount* ]] && [ -f "$FAKE_STATE/inspects" ]; then
+      n=$(($(get inspects) + 1))
+      put inspects "$n"
+      if [ "$mode" = restart ] || { [ "$mode" = crash-after-ready ] && [ "$n" -ge 2 ]; }; then
+        put status restarting
+        put restarts 1
+        put exit 1
+      fi
+    fi
+    out="$format"
+    out="${out//'{{.State.Status}}'/$(get status)}"
+    out="${out//'{{.State.ExitCode}}'/$(get exit)}"
+    out="${out//'{{.RestartCount}}'/$(get restarts)}"
+    out="${out//'{{.Config.Image}}'/ghcr.io/vladkarok/discord-translate:$(get tag)}"
+    echo "$out"
+    ;;
+  logs) cat "$FAKE_STATE/bot.log" ;;
+  images)
+    if [ "$mode" = images-fails ]; then exit 1; fi
+    # The real command lists every project when no repository is given.
+    if [ "${2:-}" = ghcr.io/vladkarok/discord-translate ]; then sort -u "$FAKE_STATE/images"; else exit 1; fi
+    ;;
+  rmi)
+    [[ "$2" == ghcr.io/vladkarok/discord-translate:* ]]
+    grep -vxF "${2##*:}" "$FAKE_STATE/images" > "$FAKE_STATE/images.new" || true
+    mv "$FAKE_STATE/images.new" "$FAKE_STATE/images"
+    ;;
+  image)
+    # `docker image prune` reaches beyond this repo; a deploy must not use it.
+    touch "$FAKE_STATE/pruned"
+    ;;
+esac

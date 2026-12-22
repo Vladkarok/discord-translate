@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Fake scp: copies to the local path behind "alias:".
+set -euo pipefail
+echo "scp $*" >> "$FAKE_STATE/calls.log"
+args=("$@")
+last=$((${#args[@]} - 1))
+args[last]="${args[last]#*:}"
+exec cp "${args[@]}"

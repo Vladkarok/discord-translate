@@ -1,0 +1,6 @@
+# Builds the image from this checkout. Compose loads this file automatically
+# next to docker-compose.yml, so `docker compose up --build -d` works in a
+# clone. It is never copied to the VPS, which only runs published images.
+services:
+  bot:
+    build: .

@@ -7,12 +7,8 @@
 # the host directory is created as root:root and the non-root container
 # user can't write to it.
 #
-# Backup:
-#   docker run --rm -v discord-translate_bot-data:/data -v "$PWD":/backup \
-#     alpine tar czf /backup/bot-data.tgz -C / data
-# Restore:
-#   docker run --rm -v discord-translate_bot-data:/data -v "$PWD":/backup \
-#     alpine sh -c "cd / && tar xzf /backup/bot-data.tgz"
+# Backup and restore: scripts/backup-sqlite.sh and scripts/restore-sqlite.sh.
+# An archive made by hand with another layout will not restore.
 services:
   bot:
     # scripts/deploy.sh replaces the whole ${...} expression with a commit SHA

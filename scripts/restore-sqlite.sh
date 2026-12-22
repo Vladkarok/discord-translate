@@ -3,9 +3,10 @@
 #
 # Usage: ./scripts/restore-sqlite.sh <archive.tgz>
 #
-# Stops the bot if running, wipes the volume's current contents,
-# extracts the archive in. Bring the bot back up with
-# `docker compose up -d` after this finishes.
+# Stop the bot first with `docker compose down`; this script refuses to run
+# while any container uses the volume. It checks the archive, asks for
+# confirmation, wipes the volume and extracts the archive into it. Bring the
+# bot back up with `docker compose up -d` after this finishes.
 
 set -euo pipefail
 
@@ -22,10 +23,26 @@ if [[ ! -f "$SRC" ]]; then
   exit 1
 fi
 
-# Refuse to restore while the bot is running — it has the SQLite file
-# open and our changes would be silently overwritten on next checkpoint.
-if docker compose ps --status running --services 2>/dev/null | grep -qx bot; then
-  echo "error: bot container is running. Stop it first:" >&2
+# Check the archive before touching anything. Listing reads all of it, so a
+# truncated file fails here. The database must be at the top level, as
+# backup-sqlite.sh writes it; anywhere else the bot would start empty.
+# From stdin, because tar and docker -v both give a colon in a file name a
+# special meaning.
+if ! LISTING=$(tar -tzf - < "$SRC") || ! grep -qxF ./bot.sqlite <<<"$LISTING"; then
+  echo "error: '$SRC' is damaged or has no ./bot.sqlite at its top level." >&2
+  echo "       Nothing was changed." >&2
+  exit 1
+fi
+
+# Refuse to restore while the bot is running: it has the SQLite file open
+# and could write over the restored data. Ask Docker about the volume, not
+# about a compose project, so this works from any directory.
+if ! IN_USE=$(docker ps -q --filter "volume=$VOLUME"); then
+  echo "error: could not ask Docker whether volume '$VOLUME' is in use." >&2
+  exit 1
+fi
+if [[ -n "$IN_USE" ]]; then
+  echo "error: a running container uses volume '$VOLUME'. Stop the bot first:" >&2
   echo "         docker compose down" >&2
   exit 1
 fi
@@ -40,13 +57,12 @@ if [[ "$CONFIRM" != "yes" ]]; then
   exit 1
 fi
 
-# Wipe, then extract. Use one container so the wipe and extract are
-# atomic from the host's perspective.
-docker run --rm \
+# Extract only if the wipe worked: a leftover WAL file from the old database
+# would corrupt the restored one.
+docker run --rm -i \
   -v "$VOLUME:/data" \
-  -v "$(realpath "$SRC"):/backup.tgz:ro" \
   alpine:3 \
-  sh -c 'rm -rf /data/* /data/.[!.]* /data/..?* 2>/dev/null; tar -xzf /backup.tgz -C /data'
+  sh -c 'rm -rf /data/* /data/.[!.]* /data/..?* && tar -xzf - -C /data' < "$SRC"
 
 echo "ok: restored '$SRC' -> volume '$VOLUME'"
 echo "    now bring the bot back up: docker compose up -d"

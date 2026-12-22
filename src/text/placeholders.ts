@@ -7,6 +7,8 @@
  *   - URLs
  *   - Discord mentions (<@id>, <@!id>, <@&id>, <#id>)
  *   - custom emoji tokens (<:name:id>, <a:name:id>)
+ *   - Discord timestamps (<t:unix:style>)
+ *   - slash-command mentions (</name:id>)
  *
  * Strategy: replace each protected span with `⟦N⟧` (Unicode math
  * brackets, very unlikely to appear in real chat text). Each protected
@@ -32,6 +34,8 @@ const PROTECT_RE = new RegExp(
     /<a?:\w+:\d+>/.source, // custom emoji
     /<@[!&]?\d+>/.source, // user/role mention
     /<#\d+>/.source, // channel mention
+    /<t:-?\d+(?::[a-zA-Z])?>/.source, // timestamp
+    /<\/[^<>:\n]+:\d+>/.source, // slash-command mention
   ].join('|'),
   'g',
 );

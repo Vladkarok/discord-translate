@@ -12,7 +12,8 @@
 #   DEPLOY_SETTLE         seconds the bot must stay up after that (default: 10)
 #
 # The output lands in public Actions logs, so this script never prints bot
-# logs: they contain Discord user IDs.
+# logs: they contain Discord user IDs. Compose output goes to deploy.log on
+# the VPS, because Compose quotes .env values in its errors and warnings.
 
 set -euo pipefail
 
@@ -63,6 +64,7 @@ cd "$APP_DIR"
 
 next=docker-compose.next.yml
 history=.deployed-tags # healthy tags, oldest first
+compose_log=deploy.log # output of the latest deploy's compose commands
 repo="ghcr.io/$REPO_OWNER/discord-translate"
 cid=""
 docker_config=""
@@ -80,7 +82,7 @@ fail() {
       'state={{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}}' "$cid" >&2 || true
   fi
   echo "docker-compose.yml now names $IMAGE_TAG. Healthy tags, oldest first: $(tail -n 5 "$history" 2>/dev/null | xargs)" >&2
-  echo "Read the logs on the VPS: docker compose logs --tail 100 bot" >&2
+  echo "Read the logs on the VPS: docker compose logs --tail 100 bot, and $compose_log" >&2
   exit 1
 }
 
@@ -101,7 +103,7 @@ is_ready() {
 seed_history() {
   local old image tag
   if [ -s "$history" ]; then return; fi
-  old=$(docker compose -f "$next" ps -q bot)
+  old=$(docker compose -f "$next" ps -q bot 2>>"$compose_log")
   if [ -z "$old" ]; then return; fi
   image=$(docker inspect --format '{{.State.Status}} {{.Config.Image}}' "$old")
   tag=${image##*:}
@@ -138,8 +140,14 @@ main() {
 
   # Until the mv below, a failure leaves the live file and container alone.
   docker login ghcr.io -u "$REPO_OWNER" --password-stdin < .ghcr-token
-  if ! docker compose -f "$next" pull bot; then
+  # A file, not the SSH channel, for a second reason: if the connection drops
+  # during `up`, Compose would die on its next write, after it has removed the
+  # old container and before it starts the new one.
+  (umask 077 && : > "$compose_log.new")
+  mv -f "$compose_log.new" "$compose_log"
+  if ! docker compose -f "$next" pull bot >>"$compose_log" 2>&1; then
     echo "ERROR: could not pull $repo:$IMAGE_TAG. The running bot was not touched." >&2
+    echo "Details are in $APP_DIR/$compose_log on the VPS." >&2
     exit 1
   fi
   seed_history
@@ -147,8 +155,8 @@ main() {
   mv -f "$next" docker-compose.yml
   # Always recreate: the restart count starts at 0 and the logs are fresh.
   local up=0
-  docker compose up -d --remove-orphans --no-build --force-recreate || up=$?
-  cid=$(docker compose ps -aq bot) || true
+  docker compose up -d --remove-orphans --no-build --force-recreate >>"$compose_log" 2>&1 || up=$?
+  cid=$(docker compose ps -aq bot 2>>"$compose_log") || true
   [ "$up" = 0 ] || fail "docker compose up failed."
   [ -n "$cid" ] || fail "no bot container after docker compose up."
 

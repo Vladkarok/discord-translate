@@ -45,6 +45,8 @@ start_container() {
 case "$1" in
   compose)
     shift
+    # Compose quotes .env values when it cannot parse them.
+    echo 'unterminated quoted value "FAKE-ENV-SECRET' >&2
     file=docker-compose.yml
     if [ "$1" = -f ]; then
       file="$2"
@@ -56,9 +58,11 @@ case "$1" in
           echo "manifest unknown" >&2
           exit 1
         fi
+        echo 'Pulled FAKE-ENV-SECRET'
         file_tag "$file" >> "$FAKE_STATE/images"
         ;;
       up)
+        echo 'Recreated FAKE-ENV-SECRET'
         if [ "$mode" = up-fails ]; then exit 1; fi
         # Compose keeps an unchanged container unless told to recreate it.
         if [[ " $* " == *" --force-recreate "* ]] || [ ! -f "$FAKE_STATE/tag" ] ||

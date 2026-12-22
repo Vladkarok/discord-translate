@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Fake docker for the backup and restore tests. The volume is the directory
+# $FAKE_VOLUME, and `docker run` executes its command on the host with the
+# mount points replaced by the real paths.
+set -euo pipefail
+: "${FAKE_VOLUME:?}" "${FAKE_STATE:?}"
+
+echo "docker $*" >> "$FAKE_STATE/calls.log"
+
+case "$1" in
+  volume) ;;
+  compose) ;; # what `docker compose ps` prints outside the project directory
+  ps)
+    case "${FAKE_MODE:-ok}" in
+      ps-fails)
+        echo "permission denied" >&2
+        exit 1
+        ;;
+      running) if [[ " $* " == *" volume=test-volume "* ]]; then echo fake-cid; fi ;;
+    esac
+    ;;
+  run)
+    shift
+    while [ "$1" != alpine:3 ]; do
+      case "$1" in
+        -v)
+          case "$2" in
+            test-volume:/data | test-volume:/data:ro) ;;
+            *) exit 125 ;;
+          esac
+          shift 2
+          ;;
+        *) shift ;;
+      esac
+    done
+    shift
+    args=()
+    for arg in "$@"; do args+=("${arg//\/data/$FAKE_VOLUME}"); done
+    case "${FAKE_MODE:-ok}" in
+      run-fails)
+        echo "partial output"
+        exit 1
+        ;;
+      run-truncates) "${args[@]}" | head -c 60 ;;
+      *) "${args[@]}" ;;
+    esac
+    ;;
+  *) exit 1 ;;
+esac

@@ -39,9 +39,18 @@ describe('provider usage repository', () => {
     expect(usage.get(PROVIDER)?.characters_used).toBe(100);
   });
 
-  it('ensure does not change the limit of an existing row', () => {
-    usage.ensure(PROVIDER, 9999);
-    expect(usage.get(PROVIDER)?.monthly_limit).toBe(LIMIT);
+  it('ensure applies a raised limit and keeps what was used', () => {
+    usage.reserve(PROVIDER, 900);
+    usage.ensure(PROVIDER, LIMIT + 500);
+    expect(usage.get(PROVIDER)).toMatchObject({ monthly_limit: LIMIT + 500, characters_used: 900 });
+    expect(usage.reserve(PROVIDER, 600)).toBe(true);
+  });
+
+  it('ensure applies a lowered limit, even below what was used', () => {
+    usage.reserve(PROVIDER, 900);
+    usage.ensure(PROVIDER, 500);
+    expect(usage.get(PROVIDER)).toMatchObject({ monthly_limit: 500, characters_used: 900 });
+    expect(usage.reserve(PROVIDER, 1)).toBe(false);
   });
 
   it('reserves up to the limit, including an exact fit', () => {

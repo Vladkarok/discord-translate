@@ -19,7 +19,8 @@
  *     the components, so an error never replaces a good translation.
  *   - Discord can apply an edit whose answer is lost. After a failed edit of
  *     the content the screen is therefore in doubt (`shownInDoubt`), and every
- *     repaint also sends the text of `shown` until one of them succeeds.
+ *     repaint also sends the text of `shown` until one of them succeeds. Save
+ *     does only that, because the user may be looking at another language.
  *   - A failed click puts the selection back to `shown`.
  */
 import {
@@ -114,6 +115,16 @@ export const handleTranslatePanel = async (
       return;
     }
     case 'sv':
+      if (session.shownInDoubt) {
+        // The user may be looking at another language than the session holds.
+        await interaction.deferUpdate();
+        await paints.run(sessionId, () => repaint(click));
+        await notify(
+          interaction,
+          'This panel was out of date, so nothing was saved. Check the language and press **Save target** again.',
+        );
+        return;
+      }
       saveTarget(click, session);
       break;
     case 'show':
@@ -208,17 +219,15 @@ const paintTranslation = async (
   pair: LanguagePair,
   outcome: TranslateSuccess,
 ): Promise<void> => {
-  const session = deps.sessions.update(
-    sessionId,
-    outcome.detected ? { detectedSource: outcome.sourceLanguage } : {},
-  );
+  const session = deps.sessions.get(sessionId);
   if (!session) return;
+  const detectedSource = outcome.detected ? outcome.sourceLanguage : session.detectedSource;
   const payload = renderTranslation(outcome);
   try {
     await interaction.editReply({
       content: payload.content,
       embeds: payload.embeds ?? [],
-      components: panelFor(sessionId, session),
+      components: panelFor(sessionId, { ...session, detectedSource }),
     });
   } catch (err: unknown) {
     // Discord may have applied it and only the answer was lost.
@@ -226,7 +235,12 @@ const paintTranslation = async (
     throw err;
   }
   // A newer click may have arrived meanwhile; this is on screen regardless.
-  deps.sessions.update(sessionId, { shown: pair, shownPayload: payload, shownInDoubt: false });
+  deps.sessions.update(sessionId, {
+    shown: pair,
+    shownPayload: payload,
+    shownInDoubt: false,
+    detectedSource,
+  });
 };
 
 /**

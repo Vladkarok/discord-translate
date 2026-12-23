@@ -120,9 +120,9 @@ export const handleTranslate = async (
       components: panelFor(sessionId, session),
     });
   } catch (err: unknown) {
-    // If Discord applied it, the router's error text goes above a working
-    // panel. The next click then has to put the translation back.
-    deps.sessions.update(sessionId, { shownInDoubt: true });
+    // The router replaces the message with an error text. If Discord did apply
+    // this edit, a click on its panel must not compete with that.
+    deps.sessions.delete(sessionId);
     throw err;
   }
 };

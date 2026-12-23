@@ -42,7 +42,8 @@ const successSchema = z.object({
       [
         z.object({
           translatedText: z.string().min(1),
-          detectedSourceLanguage: z.string().optional(),
+          // Only shown to the user, so a bad value must not lose a paid result.
+          detectedSourceLanguage: z.string().nullish().catch(null),
         }),
       ],
       z.unknown(),

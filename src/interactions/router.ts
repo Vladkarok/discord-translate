@@ -99,7 +99,7 @@ const tryReportError = async (interaction: Interaction): Promise<void> => {
       // editReply would overwrite the translation the panel belongs to.
       await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
     } else {
-      await interaction.editReply({ content, embeds: [] });
+      await interaction.editReply({ content, embeds: [], components: [] });
     }
   } catch {
     // Discord may have already invalidated the interaction; nothing to recover here.

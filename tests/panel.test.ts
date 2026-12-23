@@ -435,7 +435,7 @@ describe('rules 7 and 8: failures leave the last good translation', () => {
     });
 
     it.each([
-      ['sv', undefined, { target: 'en', saveLabel: 'Saved: EN' }],
+      ['sv', undefined, { target: 'en', saveLabel: 'Save target' }],
       ['show', undefined, { target: 'en' }],
       ['hide', undefined, { expanded: false }],
       ['src', 'en', { source: 'en', target: 'en' }],
@@ -451,8 +451,14 @@ describe('rules 7 and 8: failures leave the last good translation', () => {
       await h.click(screen, action, value === undefined ? {} : { value }).done;
       expect(screen).toMatchObject({ content: before.content, embeds: before.embeds });
       expect(viewOf(screen)).toMatchObject(view);
-      if (action === 'sv') expect(h.ownerPrefs.get().target_language).toBe('en');
       expect(h.providerCalls).toHaveLength(2);
+
+      // The user saw Ukrainian, so the first Save only repairs the panel.
+      expect(h.ownerPrefs.get().target_language).toBeNull();
+      if (action !== 'hide') {
+        await h.click(screen, 'sv').done;
+        expect(h.ownerPrefs.get().target_language).toBe('en');
+      }
     });
 
     it('leaves the repair to a newer selection, even one that fails', async () => {
@@ -467,19 +473,32 @@ describe('rules 7 and 8: failures leave the last good translation', () => {
       expectRolledBack(screen, before);
     });
 
-    it('brings the first translation back from under the error text', async () => {
+    it('replaces a first translation as a whole, even if it is clicked meanwhile', async () => {
       h.held.add('editReply');
       const { screen, done } = h.translate();
       await flush();
       await h.next('editReply').loseResponse();
-      h.held.clear();
+      const click = h.click(screen, 'show');
+      await click.done;
+      expect(click.sent.map((s) => s.method)).toEqual(['reply']);
       await h.next('editReply').succeed();
       await done;
-      expect(screen.content).toBe(GENERIC);
+      expect(screen).toMatchObject({ content: GENERIC, embeds: [], components: [] });
+    });
 
-      await h.click(screen, 'show').done;
-      expect(screen.content).toContain('result auto-en');
-      expect(viewOf(screen)).toMatchObject({ expanded: true, target: 'en' });
+    it('keeps the detected language of the translation that stays on screen', async () => {
+      const screen = await openPanel();
+      const respond = h.provider.respond;
+      h.provider.respond = (input) => ({ ...respond(input), sourceLanguage: 'en' });
+      h.held.add('editReply');
+      const click = h.click(screen, 'tgt', { value: 'uk' });
+      await flush();
+      await h.next('editReply').fail();
+      h.held.clear();
+      await h.next('editReply').succeed();
+      await click.done;
+      expect(session(screen)?.detectedSource).toBe('fr');
+      expect(viewOf(screen)).toMatchObject({ target: 'en', swapDisabled: false });
     });
   });
 
@@ -713,7 +732,7 @@ describe('errors in commands', () => {
     await done;
     expect(sent.at(-1)).toEqual({
       method: 'editReply',
-      payload: { content: GENERIC, embeds: [] },
+      payload: { content: GENERIC, embeds: [], components: [] },
     });
   });
 });
@@ -751,9 +770,10 @@ describe('idle invariant', () => {
         const action = pick(['src', 'src', 'tgt', 'tgt', 'sw', 'sv', 'show', 'hide'] as const);
         const value = pick(action === 'src' ? ['auto', 'en', 'uk'] : ['en', 'uk', 'fr']);
         trace.push(`click ${action} ${value}`);
+        const saves = action === 'sv' && !session(screen)!.shownInDoubt;
         running.push(h.click(screen, action, { value }));
         const now = session(screen)!;
-        if (action === 'sv') saved = now.currentTarget;
+        if (saves) saved = now.currentTarget;
         if (action === 'src' || action === 'tgt' || action === 'sw') {
           chosen = { source: now.currentSource, target: now.currentTarget };
         }

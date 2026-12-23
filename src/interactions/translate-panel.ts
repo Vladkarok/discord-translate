@@ -105,7 +105,10 @@ export const handleTranslatePanel = async (
   deps: PanelDeps,
 ): Promise<void> => {
   const parsed = parseCustomId(interaction.customId);
-  // Not parsed: a control that only an older version had.
+  if (!parsed) {
+    // Expected only for a control that an older version had.
+    log('warn', 'panel.unknown_control', { customId: interaction.customId });
+  }
   const session = parsed && deps.sessions.get(parsed.sessionId);
   if (!session) {
     await refuse(

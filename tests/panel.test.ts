@@ -611,6 +611,7 @@ describe('a control this version does not know', () => {
     expect(click.sent[0]).toMatchObject({ method: 'reply' });
     expect(click.sent[0]?.payload.content).toContain('has expired');
     expect(h.providerCalls).toHaveLength(1);
+    expect(logs.some((l) => l.msg === 'panel.unknown_control')).toBe(true);
   });
 });
 
@@ -623,13 +624,17 @@ describe('a message that is already in the target language', () => {
         : respond(input);
     const { screen, done } = h.translate();
     await done;
-    expect(screen.content).toBe('This message is already in English.');
+    expect(screen.content).toBe(
+      'This message seems to be in English already. If that is wrong, choose its language in the panel below.',
+    );
 
     await h.click(screen, 'show').done;
     await h.click(screen, 'tgt', { value: 'uk' }).done;
     expect(screen.content).toContain('result auto-uk');
     await h.click(screen, 'tgt', { value: 'en' }).done;
-    expect(screen.content).toBe('This message is already in English.');
+    expect(screen.content).toBe(
+      'This message seems to be in English already. If that is wrong, choose its language in the panel below.',
+    );
     expect(viewOf(screen)).toMatchObject({ source: 'auto', target: 'en' });
   });
 });

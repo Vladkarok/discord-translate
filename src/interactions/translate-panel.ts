@@ -9,7 +9,8 @@
  *   - A click changes the session at once, before anything is awaited. The
  *     session therefore always holds the user's latest choice (`current*`).
  *   - Each selection click gets a revision. When a newer one exists, the
- *     older click's outcome is dropped without a repaint or a message.
+ *     older click's outcome is dropped without a repaint or a message. An
+ *     edit takes time, so this is checked again after it, before a message.
  *   - Every edit runs in the message's paint queue and is built from the
  *     session at that moment. `shown`, the pair whose translation is on
  *     screen, is only read or written inside a queued job; read outside, it
@@ -155,12 +156,10 @@ const handleSelection = async (
     await interaction.deferUpdate();
 
     if (next.source === next.target) {
-      const repainted = await paints.run(sessionId, async () => {
-        if (!isLatest()) return false;
-        await repaint(click);
-        return true;
+      await paints.run(sessionId, async () => {
+        if (isLatest()) await repaint(click);
       });
-      if (repainted) {
+      if (isLatest()) {
         await notify(
           interaction,
           `Source and target are both ${languageLabel(next.target)}. Pick a different one.`,
@@ -185,7 +184,8 @@ const handleSelection = async (
 
     if (!outcome.ok) {
       log('warn', 'panel.translate_failed', { kind: outcome.kind });
-      if (await rollBack(click, isLatest)) await notify(interaction, outcome.message);
+      await rollBack(click, isLatest);
+      if (isLatest()) await notify(interaction, outcome.message);
       return;
     }
 
@@ -193,7 +193,8 @@ const handleSelection = async (
       if (isLatest()) await paintTranslation(click, next, outcome);
     });
   } catch (err: unknown) {
-    if (await rollBack(click, isLatest)) throw err; // the router reports it
+    await rollBack(click, isLatest);
+    if (isLatest()) throw err; // the router reports it
     log('warn', 'panel.superseded_click_failed', { err: errorText(err) });
   }
 };
@@ -233,14 +234,14 @@ const repaint = async ({ interaction, sessionId, deps }: Click): Promise<void> =
 };
 
 /**
- * Puts the selection back to what is on screen. Returns false, having done
- * nothing, when the click no longer matters. A failed repaint is only logged:
- * the caller has the original failure to report, and the next click repaints.
+ * Puts the selection back to what is on screen. Does nothing when the click no
+ * longer matters. A failed repaint is only logged: the caller has the original
+ * failure to report, and the next click repaints.
  */
-const rollBack = (click: Click, isLatest: () => boolean): Promise<boolean> =>
+const rollBack = (click: Click, isLatest: () => boolean): Promise<void> =>
   paints.run(click.sessionId, async () => {
     const shown = click.deps.sessions.get(click.sessionId)?.shown;
-    if (!shown || !isLatest()) return false;
+    if (!shown || !isLatest()) return;
     click.deps.sessions.update(click.sessionId, {
       currentSource: shown.source,
       currentTarget: shown.target,
@@ -250,7 +251,6 @@ const rollBack = (click: Click, isLatest: () => boolean): Promise<boolean> =>
     } catch (err: unknown) {
       log('warn', 'panel.repaint_failed', { err: errorText(err) });
     }
-    return true;
   });
 
 /** Private answer to a click that is not acted on. */

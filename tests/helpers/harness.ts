@@ -43,6 +43,8 @@ export interface Op {
   readonly kind: OpKind;
   readonly payload: unknown;
   succeed(): Promise<void>;
+  /** The server acted on the request; its answer is still on the way. */
+  apply(): void;
   fail(err?: Error): Promise<void>;
   /** The server acted on the request, but its answer never came back. */
   loseResponse(): Promise<void>;
@@ -154,6 +156,9 @@ export const createHarness = (options: HarnessOptions = {}) => {
         succeed: settle(() => {
           resolve(effect());
         }),
+        apply: () => {
+          effect();
+        },
         fail: (err = new Error(`${kind} failed`)) =>
           settle(() => {
             reject(err);

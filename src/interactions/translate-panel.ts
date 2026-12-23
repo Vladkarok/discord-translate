@@ -54,7 +54,8 @@ interface Click {
   readonly deps: PanelDeps;
 }
 
-const paints = createPaintQueue();
+/** Every edit of a translation message, its first one included. */
+export const paints = createPaintQueue();
 
 export const handleTranslatePanel = async (
   interaction: MessageComponentInteraction,

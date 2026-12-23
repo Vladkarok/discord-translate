@@ -473,6 +473,23 @@ describe('rules 7 and 8: failures leave the last good translation', () => {
       expectRolledBack(screen, before);
     });
 
+    it('lets clicks wait for the answer to the first translation', async () => {
+      h.held.add('editReply');
+      const { screen, done } = h.translate();
+      await flush();
+      const first = h.next('editReply');
+      first.apply();
+      const click = h.click(screen, 'tgt', { value: 'uk' });
+      await flush();
+      expect(h.pending).toEqual([first]);
+      h.held.clear();
+      await first.fail();
+      await Promise.all([done, click.done]);
+      expect(click.sent.map((s) => s.method)).toEqual(['deferUpdate']);
+      expect(h.providerCalls).toHaveLength(1);
+      expect(screen).toMatchObject({ content: GENERIC, embeds: [], components: [] });
+    });
+
     it('replaces a first translation as a whole, even if it is clicked meanwhile', async () => {
       h.held.add('editReply');
       const { screen, done } = h.translate();

@@ -22,7 +22,13 @@ const envSchema = z.object({
     .regex(SNOWFLAKE_RE, 'must be a Discord user ID (17–20 digits)'),
 
   // Translation provider — Google Cloud Translation v2 (API key auth).
-  GOOGLE_TRANSLATE_API_KEY: z.string().min(1, 'GOOGLE_TRANSLATE_API_KEY is required'),
+  // It is sent as an HTTP header. fetch refuses a value with a line break in
+  // it, and the error it throws quotes the value.
+  GOOGLE_TRANSLATE_API_KEY: z
+    .string()
+    .trim()
+    .min(1, 'GOOGLE_TRANSLATE_API_KEY is required')
+    .regex(/^[\x21-\x7e]*$/, 'must be printable ASCII without spaces or line breaks'),
   GOOGLE_MONTHLY_CHAR_LIMIT: z.coerce.number().int().positive().default(500_000),
 
   // Cache / behaviour. Defaults are post-transform booleans; Zod v4

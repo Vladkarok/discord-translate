@@ -104,8 +104,7 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
           'transient',
           controller.signal.aborted
             ? `request timed out after ${String(timeoutMs)}ms`
-            : `network error: ${stringifyErr(err)}`,
-          err,
+            : `network error: ${transportReason(err)}`,
         );
       } finally {
         clearTimeout(timer);
@@ -173,4 +172,16 @@ const safeJson = async (res: Response): Promise<unknown> => {
   }
 };
 
-const stringifyErr = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+/**
+ * Names a failed request, e.g. `ENOTFOUND`. The exception's own text stays
+ * out of the logs, because fetch can quote a header value, the API key
+ * included. fetch reports most failures as a TypeError and puts the code on
+ * its `cause`.
+ */
+const transportReason = (err: unknown): string => {
+  if (!(err instanceof Error)) return 'unknown';
+  return errorCode(err.cause) ?? errorCode(err) ?? err.name;
+};
+
+const errorCode = (err: unknown): string | undefined =>
+  err instanceof Error && 'code' in err && typeof err.code === 'string' ? err.code : undefined;

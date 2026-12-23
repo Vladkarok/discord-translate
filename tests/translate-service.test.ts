@@ -21,17 +21,12 @@ const echoProvider = (
   const calls: TranslateInput[] = [];
   const defaultImpl = (input: TranslateInput): Promise<TranslateResult> =>
     Promise.resolve({
-      provider: 'fake',
-      sourceLanguage: 'fr',
-      targetLanguage: input.targetLanguage,
       translatedText: input.text, // echo — placeholders survive
-      detected: !input.sourceLanguage,
-      billedCharacters: input.text.length,
+      detectedLanguage: input.sourceLanguage ? null : 'fr',
     });
   return {
     provider: {
       name: 'fake',
-      supports: () => true,
       translate: (input) => {
         calls.push(input);
         return (translateImpl ?? defaultImpl)(input);
@@ -242,15 +237,8 @@ describe('translate service', () => {
   });
 
   it('fails with placeholder_corruption when the provider loses a placeholder', async () => {
-    const { provider } = echoProvider((input) =>
-      Promise.resolve({
-        provider: 'fake',
-        sourceLanguage: 'fr',
-        targetLanguage: input.targetLanguage,
-        translatedText: 'placeholder went missing',
-        detected: true,
-        billedCharacters: input.text.length,
-      }),
+    const { provider } = echoProvider(() =>
+      Promise.resolve({ translatedText: 'placeholder went missing', detectedLanguage: 'fr' }),
     );
     const service = buildService(provider);
 
@@ -291,6 +279,48 @@ describe('translate service', () => {
       { provider: 'fake', source: 'fr', target: 'en', billed: 5, fromCache: false },
       { provider: 'fake', source: 'fr', target: 'en', billed: 0, fromCache: true },
     ]);
+  });
+
+  describe('text that is already in the target language', () => {
+    const text = 'hi <@123>,\nsee `code`';
+    const answers =
+      (detectedLanguage: string | null, change = (html: string): string => html) =>
+      (input: TranslateInput): Promise<TranslateResult> =>
+        Promise.resolve({ translatedText: change(input.text), detectedLanguage });
+
+    it('is recognised, from the cache too', async () => {
+      const service = buildService(echoProvider(answers('en')).provider);
+      for (const fromCache of [false, true]) {
+        expect(await service({ text, targetLanguage: 'en' })).toMatchObject({
+          ok: true,
+          alreadyInTarget: true,
+          fromCache,
+        });
+      }
+    });
+
+    it.each([
+      [
+        'the text changed, so the detection was wrong',
+        answers('en', (s) => s.replace('hi', 'hello')),
+      ],
+      ['another language was detected', answers('fr')],
+      ['no language was detected', answers(null)],
+    ])('is not assumed when %s', async (_name, answer) => {
+      const service = buildService(echoProvider(answer).provider);
+      expect(await service({ text, targetLanguage: 'en' })).toMatchObject({
+        ok: true,
+        alreadyInTarget: false,
+      });
+    });
+  });
+
+  it('names the chosen source when it was not detected', async () => {
+    const service = buildService(echoProvider().provider);
+    const request = { text: 'hello', sourceLanguage: 'ru', targetLanguage: 'en' };
+    for (let i = 0; i < 2; i++) {
+      expect(await service(request)).toMatchObject({ sourceLanguage: 'ru', detected: false });
+    }
   });
 
   it('returns a paid translation even when it cannot be cached', async () => {

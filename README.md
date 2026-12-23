@@ -96,6 +96,9 @@ are cached as numbered placeholders.
 | `/access server disable user_id:<snowflake>` | owner | Restrict a friend back to DM-only |
 | `/quota status` | owner + friends | Current provider usage, monthly limit, cache size |
 
+If the message is already in your language, the bot says so instead of
+repeating it. The panel still lets you pick another language.
+
 The translate panel collapses by default. Click **⚙ Change language**
 to reveal Source / Target / Save target / Hide. **Save target**
 makes the selected target your default, and the button then reads

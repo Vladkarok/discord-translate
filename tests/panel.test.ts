@@ -614,6 +614,26 @@ describe('a control this version does not know', () => {
   });
 });
 
+describe('a message that is already in the target language', () => {
+  it('gets a note with a panel that still translates it into others', async () => {
+    const respond = h.provider.respond;
+    h.provider.respond = (input) =>
+      input.targetLanguage === 'en'
+        ? { translatedText: input.text, detectedLanguage: 'en' }
+        : respond(input);
+    const { screen, done } = h.translate();
+    await done;
+    expect(screen.content).toBe('This message is already in English.');
+
+    await h.click(screen, 'show').done;
+    await h.click(screen, 'tgt', { value: 'uk' }).done;
+    expect(screen.content).toContain('result auto-uk');
+    await h.click(screen, 'tgt', { value: 'en' }).done;
+    expect(screen.content).toBe('This message is already in English.');
+    expect(viewOf(screen)).toMatchObject({ source: 'auto', target: 'en' });
+  });
+});
+
 describe('rule 11: Show and Hide', () => {
   it('do not cancel a running translation, which respects them', async () => {
     const screen = await openPanel();

@@ -174,19 +174,14 @@ export const createHarness = (options: HarnessOptions = {}) => {
   /** Replace to change what "Google" answers. The default names the pair. */
   const provider = {
     respond: (input: TranslateInput): TranslateResult => ({
-      provider: 'google',
-      sourceLanguage: input.sourceLanguage ?? 'fr',
-      targetLanguage: input.targetLanguage,
       translatedText: `result ${input.sourceLanguage ?? 'auto'}-${input.targetLanguage}`,
-      detected: input.sourceLanguage === undefined,
-      billedCharacters: input.text.length,
+      detectedLanguage: input.sourceLanguage === undefined ? 'fr' : null,
     }),
   };
 
   const translateService = createTranslateService({
     provider: {
       name: 'google',
-      supports: () => true,
       translate: (input) => {
         providerCalls.push(input);
         return request('providerCall', input, () => provider.respond(input));

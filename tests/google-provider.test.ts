@@ -71,14 +71,7 @@ describe('createGoogleProvider — response handling', () => {
   it('parses a successful translation with detected source', async () => {
     const { provider } = providerWith(200, SUCCESS_BODY);
     const result = await provider.translate({ text: 'bonjour', targetLanguage: 'en' });
-    expect(result).toMatchObject({
-      provider: 'google',
-      sourceLanguage: 'fr',
-      targetLanguage: 'en',
-      translatedText: 'hello',
-      detected: true,
-      billedCharacters: 'bonjour'.length,
-    });
+    expect(result).toEqual({ translatedText: 'hello', detectedLanguage: 'fr' });
   });
 
   it.each([
@@ -101,7 +94,7 @@ describe('createGoogleProvider — response handling', () => {
       data: { translations: [{ translatedText: 'hello', detectedSourceLanguage: language }] },
     });
     const result = await provider.translate({ text: 'a', targetLanguage: 'en' });
-    expect(result).toMatchObject({ translatedText: 'hello', sourceLanguage: null });
+    expect(result).toEqual({ translatedText: 'hello', detectedLanguage: null });
   });
 
   it.each([

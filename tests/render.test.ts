@@ -10,6 +10,7 @@ const success = (overrides: Partial<TranslateSuccess> = {}): TranslateSuccess =>
   detected: true,
   originalText: 'bonjour',
   translatedText: 'hello',
+  alreadyInTarget: false,
   billedCharacters: 7,
   fromCache: false,
   ...overrides,
@@ -43,6 +44,21 @@ describe('renderTranslation — short path', () => {
     expect(payload.embeds).toBeUndefined();
     expect(payload.content.length).toBeLessThanOrEqual(2000);
     expect(payload.content).toContain('y'.repeat(1400));
+  });
+});
+
+describe('renderTranslation — already in the target language', () => {
+  it('says so in one line, however long the text is', () => {
+    const text = 'z'.repeat(3000);
+    const payload = renderTranslation(
+      success({
+        alreadyInTarget: true,
+        targetLanguage: 'uk',
+        originalText: text,
+        translatedText: text,
+      }),
+    );
+    expect(payload).toEqual({ content: 'This message is already in Ukrainian.' });
   });
 });
 

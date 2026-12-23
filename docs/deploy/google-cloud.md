@@ -92,6 +92,7 @@ still count.
 
 | Symptom | Likely cause |
 |---|---|
+| Bot stops at startup with `GOOGLE_TRANSLATE_API_KEY: must be printable ASCII without spaces or line breaks` | The key was pasted with a space, a line break or another stray character inside it |
 | Bot logs `translate.refunded` with `"kind":"auth"` | API key invalid, revoked, or missing the Cloud Translation API in its restrictions list. `detail` holds Google's own message |
 | Bot logs `translate.refunded` with `"kind":"rate_limited"` | Google refused the call because of a quota on its side, or too many requests at once. See `detail`. If the monthly quota is used up, reduce `GOOGLE_MONTHLY_CHAR_LIMIT` and investigate why local accounting drifted |
 | Bot logs `translate.quota_exceeded` | The local limit `GOOGLE_MONTHLY_CHAR_LIMIT` is reached. The bot did not call Google |

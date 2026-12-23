@@ -1,6 +1,6 @@
 /**
  * The translation panel: the message with a translation and its controls, which
- * are the Source and Target menus, Swap, Save target and the Show/Hide toggle.
+ * are the Source and Target menus, Save target and the Show/Hide toggle.
  * Every edit of that message after the translation is made here.
  *
  * Clicks overlap: a user can press Save while a translation is running, or
@@ -79,7 +79,6 @@ export const openPanel = async (
     shown: pair,
     shownPayload: payload,
     shownInDoubt: false,
-    detectedSource: outcome.sourceLanguage,
     savedTarget: null,
     panelExpanded: false,
   });
@@ -106,10 +105,8 @@ export const handleTranslatePanel = async (
   deps: PanelDeps,
 ): Promise<void> => {
   const parsed = parseCustomId(interaction.customId);
-  if (!parsed) return; // not ours
-  const { action, sessionId } = parsed;
-
-  const session = deps.sessions.get(sessionId);
+  // Not parsed: a control that only an older version had.
+  const session = parsed && deps.sessions.get(parsed.sessionId);
   if (!session) {
     await refuse(
       interaction,
@@ -117,6 +114,8 @@ export const handleTranslatePanel = async (
     );
     return;
   }
+
+  const { action, sessionId } = parsed;
 
   if (interaction.user.id !== session.userId) {
     log('warn', 'panel.foreign_user', {
@@ -151,12 +150,6 @@ export const handleTranslatePanel = async (
       const target = (interaction as StringSelectMenuInteraction).values[0];
       if (!target || !isValidLang(target)) break;
       await handleSelection(click, session, { source: session.currentSource, target });
-      return;
-    }
-    case 'sw': {
-      const source = swappableSource(session);
-      if (source === null) break; // the button is disabled; this client is behind
-      await handleSelection(click, session, { source: session.currentTarget, target: source });
       return;
     }
     case 'sv':
@@ -266,13 +259,12 @@ const paintTranslation = async (
 ): Promise<void> => {
   const session = deps.sessions.get(sessionId);
   if (!session) return;
-  const detectedSource = outcome.detected ? outcome.sourceLanguage : session.detectedSource;
   const payload = renderTranslation(outcome);
   try {
     await interaction.editReply({
       content: payload.content,
       embeds: payload.embeds ?? [],
-      components: panelFor(sessionId, { ...session, detectedSource }),
+      components: panelFor(sessionId, session),
     });
   } catch (err: unknown) {
     // Discord may have applied it and only the answer was lost.
@@ -284,7 +276,6 @@ const paintTranslation = async (
     shown: pair,
     shownPayload: payload,
     shownInDoubt: false,
-    detectedSource,
   });
 };
 
@@ -346,18 +337,11 @@ const isShown = (session: TranslationSession | undefined, pair: LanguagePair): b
   session.shown.source === pair.source &&
   session.shown.target === pair.target;
 
-/** The language Swap would translate into, or null when it cannot. */
-const swappableSource = (session: TranslationSession): string | null => {
-  const source = session.currentSource === 'auto' ? session.detectedSource : session.currentSource;
-  return source !== null && isValidLang(source) && source !== session.currentTarget ? source : null;
-};
-
 const panelFor = (sessionId: string, session: TranslationSession): ReturnType<typeof buildPanel> =>
   buildPanel({
     sessionId,
     currentSource: session.currentSource,
     currentTarget: session.currentTarget,
-    canSwap: swappableSource(session) !== null,
     targetSaved: session.savedTarget === session.currentTarget,
     expanded: session.panelExpanded,
   });

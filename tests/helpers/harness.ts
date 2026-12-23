@@ -79,14 +79,12 @@ export interface PanelView {
   readonly expanded: boolean;
   readonly source: string | undefined;
   readonly target: string | undefined;
-  readonly swapDisabled: boolean | undefined;
   readonly saveLabel: string | undefined;
 }
 
 interface ComponentJson {
   readonly custom_id: string;
   readonly label?: string;
-  readonly disabled?: boolean;
   readonly options?: ReadonlyArray<{ readonly value: string; readonly default?: boolean }>;
 }
 
@@ -106,7 +104,7 @@ export interface UserInput {
   readonly context?: InteractionContextType | null;
 }
 
-export type ClickAction = 'src' | 'tgt' | 'sw' | 'sv' | 'show' | 'hide';
+export type ClickAction = 'src' | 'tgt' | 'sv' | 'show' | 'hide';
 
 export interface HarnessOptions {
   readonly monthlyLimit?: number;
@@ -389,7 +387,6 @@ export const viewOf = (screen: Screen): PanelView => {
     expanded: find('hide') !== undefined,
     source: selected('src'),
     target: selected('tgt'),
-    swapDisabled: find('sw')?.disabled,
     saveLabel: find('sv')?.label,
   };
 };

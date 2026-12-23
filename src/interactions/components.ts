@@ -7,7 +7,7 @@
  *   Expanded (after user clicks the toggle):
  *     row 1: Source select  (Auto, English, French, Ukrainian, Russian)
  *     row 2: Target select  (English, French, Ukrainian, Russian)
- *     row 3: [ Swap ]  [ Save target ]  [ Hide ]
+ *     row 3: [ Save target ]  [ Hide ]
  *            (reads "Saved: UK" while the saved target is selected)
  *
  * Toggling does NOT re-translate — it only repaints the components.
@@ -28,13 +28,12 @@ import { SUPPORTED_LANGS } from '../languages.js';
 export const CUSTOM_ID = {
   source: 'dt:src:',
   target: 'dt:tgt:',
-  swap: 'dt:sw:',
   save: 'dt:sv:',
   show: 'dt:show:',
   hide: 'dt:hide:',
 } as const;
 
-export type PanelAction = 'src' | 'tgt' | 'sw' | 'sv' | 'show' | 'hide';
+export type PanelAction = 'src' | 'tgt' | 'sv' | 'show' | 'hide';
 
 const SOURCE_OPTIONS = [{ value: 'auto', label: 'Auto-detect' }, ...SUPPORTED_LANGS];
 
@@ -42,7 +41,6 @@ export const buildPanel = (params: {
   readonly sessionId: string;
   readonly currentSource: string;
   readonly currentTarget: string;
-  readonly canSwap: boolean;
   readonly targetSaved: boolean; // the selected target was saved from this panel
   readonly expanded: boolean;
 }): readonly ActionRowBuilder<MessageActionRowComponentBuilder>[] => {
@@ -78,12 +76,6 @@ export const buildPanel = (params: {
       ),
     );
 
-  const swapBtn = new ButtonBuilder()
-    .setCustomId(CUSTOM_ID.swap + params.sessionId)
-    .setLabel('Swap')
-    .setStyle(ButtonStyle.Secondary)
-    .setDisabled(!params.canSwap);
-
   const saveBtn = new ButtonBuilder()
     .setCustomId(CUSTOM_ID.save + params.sessionId)
     .setLabel(params.targetSaved ? `Saved: ${params.currentTarget.toUpperCase()}` : 'Save target')
@@ -97,18 +89,14 @@ export const buildPanel = (params: {
   return [
     new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(sourceSelect),
     new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(targetSelect),
-    new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
-      swapBtn,
-      saveBtn,
-      hideBtn,
-    ),
+    new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(saveBtn, hideBtn),
   ];
 };
 
 export const parseCustomId = (
   customId: string,
 ): { readonly action: PanelAction; readonly sessionId: string } | null => {
-  const m = /^dt:(src|tgt|sw|sv|show|hide):([\w-]{36})$/.exec(customId);
+  const m = /^dt:(src|tgt|sv|show|hide):([\w-]{36})$/.exec(customId);
   if (!m) return null;
   return {
     action: m[1] as PanelAction,

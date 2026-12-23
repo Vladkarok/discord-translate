@@ -154,7 +154,7 @@ describe('/settings show', () => {
 });
 
 describe('panel ownership', () => {
-  it.each(['src', 'tgt', 'sw', 'sv', 'show', 'hide'] as const)(
+  it.each(['src', 'tgt', 'sv', 'show', 'hide'] as const)(
     'a foreign %s click is refused privately and has no effect',
     async (action) => {
       const { screen, done } = h.translate();

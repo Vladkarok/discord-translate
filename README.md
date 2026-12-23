@@ -97,11 +97,11 @@ are cached as numbered placeholders.
 | `/quota status` | owner + friends | Current provider usage, monthly limit, cache size |
 
 The translate panel collapses by default. Click **⚙ Change language**
-to reveal Source / Target / Swap / Save target / Hide. **Save target**
+to reveal Source / Target / Save target / Hide. **Save target**
 makes the selected target your default, and the button then reads
 `Saved: UK` for as long as that target stays selected. Toggling is
-free — only Source/Target/Swap re-translate, and they hit the cache
-on repeats.
+free — only Source and Target re-translate, and they hit the cache on
+repeats.
 
 ---
 

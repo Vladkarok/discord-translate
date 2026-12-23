@@ -59,7 +59,7 @@ afterEach(() => {
 });
 
 describe('rule 1: every click passes the access check', () => {
-  const ACTIONS = ['src', 'tgt', 'sw', 'sv', 'show', 'hide'] as const;
+  const ACTIONS = ['src', 'tgt', 'sv', 'show', 'hide'] as const;
 
   it.each(ACTIONS)('refuses %s from a removed friend and keeps the session', async (action) => {
     const screen = await openPanel({ user: FRIEND });
@@ -145,7 +145,6 @@ describe('rule 2: state changes at click time', () => {
   it.each([
     ['src', 'ru'],
     ['tgt', 'uk'],
-    ['sw', undefined],
     ['sv', undefined],
     ['hide', undefined],
   ] as const)('extends the session on %s', async (action, value) => {
@@ -502,21 +501,6 @@ describe('rules 7 and 8: failures leave the last good translation', () => {
       await done;
       expect(screen).toMatchObject({ content: GENERIC, embeds: [], components: [] });
     });
-
-    it('keeps the detected language of the translation that stays on screen', async () => {
-      const screen = await openPanel();
-      const respond = h.provider.respond;
-      h.provider.respond = (input) => ({ ...respond(input), sourceLanguage: 'en' });
-      h.held.add('editReply');
-      const click = h.click(screen, 'tgt', { value: 'uk' });
-      await flush();
-      await h.next('editReply').fail();
-      h.held.clear();
-      await h.next('editReply').succeed();
-      await click.done;
-      expect(session(screen)?.detectedSource).toBe('fr');
-      expect(viewOf(screen)).toMatchObject({ target: 'en', swapDisabled: false });
-    });
   });
 
   it('rolls back when Discord rejects the acknowledgement', async () => {
@@ -583,7 +567,7 @@ describe('rule 9: source and target the same', () => {
     expect(followUps(click)).toEqual(['Source and target are both English. Pick a different one.']);
     expect(h.providerCalls).toHaveLength(1);
     expect(screen.content).toBe(content);
-    expect(viewOf(screen)).toMatchObject({ source: 'en', target: 'en', swapDisabled: true });
+    expect(viewOf(screen)).toMatchObject({ source: 'en', target: 'en' });
 
     // The kept choice is what makes the next click give en → uk.
     await h.click(screen, 'tgt', { value: 'uk' }).done;
@@ -618,66 +602,19 @@ describe('rule 10: back to what is shown', () => {
   });
 });
 
-describe('rule 11: Swap', () => {
-  it('uses the detected language when the source is Auto', async () => {
+describe('a control this version does not know', () => {
+  it('answers like an expired panel instead of failing', async () => {
     const screen = await openPanel();
-    expect(viewOf(screen).swapDisabled).toBe(false);
-    await h.click(screen, 'sw').done;
-    expect(screen.content).toContain('result en-fr');
-    expect(viewOf(screen)).toMatchObject({ source: 'en', target: 'fr', swapDisabled: false });
-  });
-
-  it('keeps the detected language when a result was not auto-detected', async () => {
-    const screen = await openPanel();
-    await h.click(screen, 'src', { value: 'ru' }).done;
-    expect(session(screen)?.detectedSource).toBe('fr');
-    h.held.add('providerCall');
-    const auto = h.click(screen, 'src', { value: 'auto' });
-    const swap = h.click(screen, 'sw');
-    await flush();
-    h.held.clear();
-    for (const op of [...h.pending]) await op.succeed();
-    await Promise.all([auto.done, swap.done]);
-    expect(screen.content).toContain('result en-fr');
-  });
-
-  it.each([
-    ['equal to the target', 'en'],
-    ['unsupported', 'de'],
-    ['unknown', null],
-  ])('is disabled and does nothing when the detected language is %s', async (_n, language) => {
-    const respond = h.provider.respond;
-    h.provider.respond = (input) => ({ ...respond(input), sourceLanguage: language });
-    const screen = await openPanel();
-    const before = structuredClone(screen);
-    expect(viewOf(screen).swapDisabled).toBe(true);
-
-    clock += 15 * MINUTE;
-    const click = h.click(screen, 'sw'); // from a stale client
+    const click = h.click(screen, 'sw' as never); // the Swap button of an older version
     await click.done;
-    expect(screen).toEqual(before);
-    clock += 15 * MINUTE;
-    expect(session(screen)).toBeDefined(); // still an accepted click
-    expect(followUps(click)).toEqual([]);
+    expect(click.sent).toHaveLength(1);
+    expect(click.sent[0]).toMatchObject({ method: 'reply' });
+    expect(click.sent[0]?.payload.content).toContain('has expired');
     expect(h.providerCalls).toHaveLength(1);
-  });
-
-  it('does not drop a running translation when it can do nothing', async () => {
-    const respond = h.provider.respond;
-    h.provider.respond = (input) => ({ ...respond(input), sourceLanguage: 'uk' });
-    const screen = await openPanel();
-    h.held.add('providerCall');
-    const pick = h.click(screen, 'tgt', { value: 'uk' }); // the detected language
-    await flush();
-    await h.click(screen, 'sw').done;
-    await h.next('providerCall').succeed();
-    await pick.done;
-    expect(screen.content).toContain('result auto-uk');
-    expect(h.providerCalls).toHaveLength(2);
   });
 });
 
-describe('rule 12: Show and Hide', () => {
+describe('rule 11: Show and Hide', () => {
   it('do not cancel a running translation, which respects them', async () => {
     const screen = await openPanel();
     h.held.add('providerCall');
@@ -691,7 +628,7 @@ describe('rule 12: Show and Hide', () => {
   });
 });
 
-describe('rule 13: Save', () => {
+describe('rule 12: Save', () => {
   it('confirms on the button only while the saved target is selected', async () => {
     const screen = await openPanel();
     const content = screen.content;
@@ -784,14 +721,14 @@ describe('idle invariant', () => {
     while (clicksLeft > 0 || h.pending.length > 0) {
       if (clicksLeft > 0 && (h.pending.length === 0 || next() < 0.35)) {
         clicksLeft--;
-        const action = pick(['src', 'src', 'tgt', 'tgt', 'sw', 'sv', 'show', 'hide'] as const);
+        const action = pick(['src', 'src', 'tgt', 'tgt', 'sv', 'show', 'hide'] as const);
         const value = pick(action === 'src' ? ['auto', 'en', 'uk'] : ['en', 'uk', 'fr']);
         trace.push(`click ${action} ${value}`);
         const saves = action === 'sv' && !session(screen)!.shownInDoubt;
         running.push(h.click(screen, action, { value }));
         const now = session(screen)!;
         if (saves) saved = now.currentTarget;
-        if (action === 'src' || action === 'tgt' || action === 'sw') {
+        if (action === 'src' || action === 'tgt') {
           chosen = { source: now.currentSource, target: now.currentTarget };
         }
         await flush();
@@ -816,7 +753,6 @@ describe('idle invariant', () => {
 
     const now = session(screen)!;
     const selection = { source: now.currentSource, target: now.currentTarget };
-    const swapFrom = now.currentSource === 'auto' ? now.detectedSource : now.currentSource;
     const context = trace.join('\n');
     expect(screen.content, context).toContain(`result ${now.shown.source}-${now.shown.target}`);
     if (selection.source !== selection.target) expect(selection, context).toEqual(now.shown);
@@ -828,7 +764,6 @@ describe('idle invariant', () => {
         ? {
             expanded: true,
             ...selection,
-            swapDisabled: swapFrom === now.currentTarget,
             saveLabel:
               saved !== null && saved === now.currentTarget
                 ? `Saved: ${saved.toUpperCase()}`
@@ -838,7 +773,6 @@ describe('idle invariant', () => {
             expanded: false,
             source: undefined,
             target: undefined,
-            swapDisabled: undefined,
             saveLabel: undefined,
           },
     );

@@ -24,11 +24,10 @@ export interface TranslationSession {
   readonly originalText: string;
   readonly currentSource: string; // the user's latest choice, as in the menus
   readonly currentTarget: string;
-  readonly selectionRev: number; // +1 per Source, Target or Swap click
+  readonly selectionRev: number; // +1 per Source or Target click
   readonly shown: LanguagePair; // the translation on screen
   readonly shownPayload: RenderedPayload; // its text, to put back when in doubt
   readonly shownInDoubt: boolean; // an edit of the text failed; it may be on screen
-  readonly detectedSource: string | null; // from the last auto-detected result
   readonly savedTarget: string | null; // saved as default from this panel
   readonly panelExpanded: boolean; // false → show only the toggle; true → show selects + buttons
   readonly createdAt: number;

@@ -17,7 +17,7 @@ import { log } from '../logger.js';
 import type { TranslateService } from '../services/translate.js';
 import { renderTranslation } from '../text/render.js';
 import type { SessionStore } from '../sessions/store.js';
-import { panelFor } from './translate-panel.js';
+import { paints, panelFor } from './translate-panel.js';
 
 const LOCALE_TO_ISO: Readonly<Record<string, string>> = {
   'en-US': 'en',
@@ -113,16 +113,20 @@ export const handleTranslate = async (
     panelExpanded: false, // the user opens it via the ⚙ toggle
   });
 
-  try {
-    await interaction.editReply({
-      content: payload.content,
-      embeds: payload.embeds ?? [],
-      components: panelFor(sessionId, session),
-    });
-  } catch (err: unknown) {
-    // The router replaces the message with an error text. If Discord did apply
-    // this edit, a click on its panel must not compete with that.
-    deps.sessions.delete(sessionId);
-    throw err;
-  }
+  // Queued, because Discord can show the panel before it answers: a click on it
+  // then waits until this edit is known to have worked.
+  await paints.run(sessionId, async () => {
+    try {
+      await interaction.editReply({
+        content: payload.content,
+        embeds: payload.embeds ?? [],
+        components: panelFor(sessionId, session),
+      });
+    } catch (err: unknown) {
+      // The router replaces the message with an error text. Without a session,
+      // no click can paint over that.
+      deps.sessions.delete(sessionId);
+      throw err;
+    }
+  });
 };

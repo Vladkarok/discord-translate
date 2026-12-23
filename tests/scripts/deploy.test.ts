@@ -2,7 +2,8 @@
  * Runs scripts/deploy.sh for real, with fake ssh, scp and docker commands
  * in front on PATH. The "VPS" is a temporary directory.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   copyFileSync,
   existsSync,
@@ -16,6 +17,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -42,26 +44,28 @@ interface Result {
   readonly output: string;
 }
 
+const environment = (env: Record<string, string>): Record<string, string> => ({
+  PATH: `${shims}${delimiter}${process.env['PATH'] ?? ''}`,
+  HOME: home,
+  TMPDIR: join(sandbox, 'tmp'),
+  FAKE_STATE: state,
+  FAKE_HOME: home,
+  REPO_OWNER: 'vladkarok',
+  IMAGE_TAG: NEW,
+  GHCR_TOKEN: TOKEN,
+  DEPLOY_SSH_ALIAS: 'fake-host',
+  DEPLOY_APP_DIR: app,
+  DEPLOY_READY_TIMEOUT: '30',
+  DEPLOY_SETTLE: '0',
+  ...env,
+});
+
 const deploy = (env: Record<string, string> = {}, cwd = repoRoot): Result => {
   const result = spawnSync('bash', ['scripts/deploy.sh'], {
     cwd,
     encoding: 'utf8',
     timeout: 50_000,
-    env: {
-      PATH: `${shims}${delimiter}${process.env['PATH'] ?? ''}`,
-      HOME: home,
-      TMPDIR: join(sandbox, 'tmp'),
-      FAKE_STATE: state,
-      FAKE_HOME: home,
-      REPO_OWNER: 'vladkarok',
-      IMAGE_TAG: NEW,
-      GHCR_TOKEN: TOKEN,
-      DEPLOY_SSH_ALIAS: 'fake-host',
-      DEPLOY_APP_DIR: app,
-      DEPLOY_READY_TIMEOUT: '30',
-      DEPLOY_SETTLE: '0',
-      ...env,
-    },
+    env: environment(env),
   });
   return { status: result.status, output: result.stdout + result.stderr };
 };
@@ -165,13 +169,16 @@ describe('scripts/deploy.sh', { timeout: 60_000 }, () => {
       expect(read(join(home, '.docker/config.json'))).toBe('host login');
       expect(read(join(home, '.docker/cli-plugins/docker-compose'))).toBe('plugin');
       expect(existsSync(read(stateFile('docker-config-path')).trim())).toBe(false);
+      expect(read(stateFile('token-after-login'))).toBe('');
       expect(readdirSync(app).sort()).toEqual([
         '.deployed-tags',
         '.env',
+        '.ops.lock',
         'deploy.log',
         'docker-compose.yml',
         'scripts',
       ]);
+      expect(statSync(appFile('.ops.lock')).mode & 0o077).toBe(0);
       expect(readdirSync(join(sandbox, 'tmp'))).toEqual([]);
     });
 
@@ -234,6 +241,58 @@ describe('scripts/deploy.sh', { timeout: 60_000 }, () => {
     });
   });
 
+  describe('while another deploy runs', () => {
+    const NEXT = 'ccccccc';
+
+    /** Starts a deploy of NEW and stops it in the middle of its pull. */
+    const startFirst = async (): Promise<() => Promise<unknown[]>> => {
+      const gate = stateFile('gate');
+      const child = spawn('bash', ['scripts/deploy.sh'], {
+        cwd: repoRoot,
+        stdio: 'ignore',
+        env: environment({ FAKE_PULL_GATE: gate }),
+      });
+      const exited = once(child, 'exit');
+      while (!existsSync(`${gate}.reached`)) await sleep(20);
+      return () => {
+        writeFileSync(gate, '');
+        return exited;
+      };
+    };
+
+    it('fails when that one does not end in time', async () => {
+      const finishFirst = await startFirst();
+      const { status, output } = deploy({ IMAGE_TAG: NEXT, DEPLOY_LOCK_TIMEOUT: '1' });
+      expect(status).toBe(75);
+      expect(output).toContain('Nothing was changed');
+      expect(read(appFile('docker-compose.yml'))).toBe(LIVE_BEFORE);
+
+      // The first one still has its own files and finishes.
+      expect(await finishFirst()).toEqual([0, null]);
+      expect(read(stateFile('tag'))).toBe(`${NEW}\n`);
+      expect(read(appFile('docker-compose.yml'))).toContain(`:${NEW}\n`);
+      expect(lines(appFile('.deployed-tags'))).toEqual([OLD, NEW]);
+    });
+
+    it('waits for that one and then deploys', async () => {
+      const finishFirst = await startFirst();
+      const second = spawn('bash', ['scripts/deploy.sh'], {
+        cwd: repoRoot,
+        stdio: 'ignore',
+        env: environment({ IMAGE_TAG: NEXT }),
+      });
+      const secondExited = once(second, 'exit');
+      await sleep(700);
+      expect(second.exitCode).toBeNull();
+      expect(read(stateFile('calls.log')).match(/^docker login/gm)).toHaveLength(1);
+
+      expect(await finishFirst()).toEqual([0, null]);
+      expect(await secondExited).toEqual([0, null]);
+      expect(read(stateFile('tag'))).toBe(`${NEXT}\n`);
+      expect(lines(appFile('.deployed-tags'))).toEqual([OLD, NEW, NEXT]);
+    });
+  });
+
   describe('on failure', () => {
     it('leaves the live file and container alone when the pull fails', () => {
       const { status, output } = deploy({ FAKE_MODE: 'pull-fails' });
@@ -244,10 +303,39 @@ describe('scripts/deploy.sh', { timeout: 60_000 }, () => {
       expect(read(stateFile('calls.log'))).not.toContain('compose up');
       expect(readdirSync(app).sort()).toEqual([
         '.env',
+        '.ops.lock',
         'deploy.log',
         'docker-compose.yml',
         'scripts',
       ]);
+    });
+
+    it.each([
+      { mode: 'scp-cut-off', reason: '' },
+      { mode: 'scp-damages', reason: 'restore-sqlite.sh did not arrive intact' },
+      { mode: 'ssh-fails', reason: '' },
+    ])('leaves the live files alone and cleans up: $mode', ({ mode, reason }) => {
+      mkdirSync(appFile('scripts'));
+      for (const name of ['backup-sqlite.sh', 'restore-sqlite.sh']) {
+        writeFileSync(appFile(`scripts/${name}`), `echo old ${name}\n`);
+      }
+      const { status, output } = deploy({ FAKE_MODE: mode });
+      expect(status).not.toBe(0);
+      expect(output).toContain(reason);
+      expect(readdirSync(app).sort()).toEqual(['.env', 'docker-compose.yml', 'scripts']);
+      expect(read(appFile('docker-compose.yml'))).toBe(LIVE_BEFORE);
+      expect(readdirSync(appFile('scripts'))).toHaveLength(2);
+      expect(read(appFile('scripts/backup-sqlite.sh'))).toBe('echo old backup-sqlite.sh\n');
+      expect(read(appFile('scripts/restore-sqlite.sh'))).toBe('echo old restore-sqlite.sh\n');
+      expect(read(stateFile('calls.log'))).not.toMatch(/^docker /m);
+    });
+
+    it('does not record a tag when the container runs another image', () => {
+      const { status, output } = deploy({ FAKE_MODE: 'wrong-image' });
+      expect(status).toBe(1);
+      expect(output).toContain('does not run the image');
+      expect(output).not.toContain('Deploy complete');
+      expect(lines(appFile('.deployed-tags'))).toEqual([OLD]);
     });
 
     it.each([

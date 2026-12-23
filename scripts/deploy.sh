@@ -10,6 +10,12 @@
 #   DEPLOY_APP_DIR        remote app dir (default: /home/vladkarok/apps/discord-translate)
 #   DEPLOY_READY_TIMEOUT  seconds to wait for bot.ready (default: 120)
 #   DEPLOY_SETTLE         seconds the bot must stay up after that (default: 10)
+#   DEPLOY_LOCK_TIMEOUT   seconds to wait for another deploy, backup or restore
+#                         on the VPS to end (default: 180). Then it exits with 75.
+#
+# Everything is uploaded to a staging directory of its own. The remote part
+# moves it into place under a lock, so an interrupted upload changes nothing
+# and two deploys cannot mix their files.
 #
 # The output lands in public Actions logs, so this script never prints bot
 # logs: they contain Discord user IDs. Compose output goes to deploy.log on
@@ -35,34 +41,51 @@ q() { printf "%q" "$1"; }
 # Write the tag into the compose file here, so a plain `docker compose up -d`
 # on the VPS later starts this same image. Not `docker compose config`: that
 # would copy the .env values into the output.
-rendered=$(mktemp)
-trap 'rm -f "$rendered"' EXIT
+work=$(mktemp -d "${TMPDIR:-/tmp}/dt-deploy.XXXXXXXXXX")
+stage=""
+cleanup() {
+  rm -rf "$work"
+  # The remote script renames this directory when it starts. So this removes
+  # what no script has picked up, and never the files of one that still runs
+  # after the connection dropped.
+  if [ -n "$stage" ]; then
+    # shellcheck disable=SC2029
+    timeout 30 ssh "$target_alias" "rm -rf $(q "$app_dir/$stage")" </dev/null ||
+      echo "WARN: could not remove $stage on the VPS. A later deploy will." >&2
+  fi
+}
+trap cleanup EXIT
+
+rendered="$work/docker-compose.yml"
 sed "s|\${IMAGE_TAG:-dev}|$IMAGE_TAG|" docker-compose.yml > "$rendered"
 if ! grep -qF "image: ghcr.io/$REPO_OWNER/discord-translate:$IMAGE_TAG" "$rendered"; then
   echo "ERROR: could not pin the image tag in docker-compose.yml." >&2
   exit 1
 fi
-chmod 644 "$rendered" # scp copies the mode, and mktemp creates 0600
+chmod 644 "$rendered" # scp -p copies the mode
 
+# In the app directory, because a move is only atomic on one filesystem.
+new_stage=".deploy-stage.${work##*.}"
 # The arguments below are meant to expand here, on the runner.
 # shellcheck disable=SC2029
-ssh "$target_alias" "mkdir -p $(q "$app_dir")/scripts"
-scp "$rendered" "$target_alias:$(q "$app_dir")/docker-compose.next.yml"
-scp -p scripts/backup-sqlite.sh scripts/restore-sqlite.sh \
-  "$target_alias:$(q "$app_dir")/scripts/"
+ssh "$target_alias" \
+  "mkdir -p $(q "$app_dir")/scripts && mkdir -m 700 $(q "$app_dir/$new_stage")" </dev/null
+stage="$new_stage"
+scp -p "$rendered" scripts/backup-sqlite.sh scripts/restore-sqlite.sh \
+  "$target_alias:$(q "$app_dir/$stage")/"
 
 # shellcheck disable=SC2029
 printf "%s" "$GHCR_TOKEN" | ssh "$target_alias" \
-  "umask 077; cat > $(q "$app_dir")/.ghcr-token"
+  "umask 077; cat > $(q "$app_dir/$stage")/token"
 
 # shellcheck disable=SC2029
 ssh "$target_alias" \
-  "APP_DIR=$(q "$app_dir") REPO_OWNER=$(q "$REPO_OWNER") IMAGE_TAG=$(q "$IMAGE_TAG") READY_TIMEOUT=$(q "${DEPLOY_READY_TIMEOUT:-120}") SETTLE=$(q "${DEPLOY_SETTLE:-10}") bash -s" <<'REMOTE'
+  "APP_DIR=$(q "$app_dir") STAGE=$(q "$stage") REPO_OWNER=$(q "$REPO_OWNER") IMAGE_TAG=$(q "$IMAGE_TAG") READY_TIMEOUT=$(q "${DEPLOY_READY_TIMEOUT:-120}") SETTLE=$(q "${DEPLOY_SETTLE:-10}") LOCK_TIMEOUT=$(q "${DEPLOY_LOCK_TIMEOUT:-180}") bash -s" <<'REMOTE'
 set -euo pipefail
 
 cd "$APP_DIR"
 
-next=docker-compose.next.yml
+lock=.ops.lock         # shared with the backup and restore scripts; never removed
 history=.deployed-tags # healthy tags, oldest first
 compose_log=deploy.log # output of the latest deploy's compose commands
 repo="ghcr.io/$REPO_OWNER/discord-translate"
@@ -70,10 +93,14 @@ cid=""
 docker_config=""
 
 cleanup() {
-  rm -f .ghcr-token "$next"
+  rm -rf "$STAGE"
   if [ -n "$docker_config" ]; then rm -rf "$docker_config"; fi
 }
-trap cleanup EXIT
+
+# The staged compose file, with the project name and .env of the live one.
+compose_next() {
+  docker compose --project-directory "$PWD" -f "$STAGE/docker-compose.yml" "$@"
+}
 
 fail() {
   echo "ERROR: $1" >&2
@@ -103,7 +130,7 @@ is_ready() {
 seed_history() {
   local old image tag
   if [ -s "$history" ]; then return; fi
-  old=$(docker compose -f "$next" ps -q bot 2>>"$compose_log")
+  old=$(compose_next ps -q bot 2>>"$compose_log")
   if [ -z "$old" ]; then return; fi
   image=$(docker inspect --format '{{.State.Status}} {{.Config.Image}}' "$old")
   tag=${image##*:}
@@ -126,10 +153,38 @@ remove_old_images() {
 }
 
 main() {
+  # Claims the files, see cleanup() on the runner.
+  if ! mv "$STAGE" "$STAGE.run"; then
+    echo "ERROR: the uploaded files are gone. Nothing was changed." >&2
+    exit 1
+  fi
+  STAGE="$STAGE.run"
+  trap cleanup EXIT
+
   if [ ! -f .env ]; then
     echo "ERROR: $APP_DIR/.env missing. scp it from a workstation before first deploy." >&2
     exit 1
   fi
+
+  local script
+  for script in backup-sqlite.sh restore-sqlite.sh; do
+    if ! bash -n "$STAGE/$script"; then
+      echo "ERROR: $script did not arrive intact. Nothing was changed." >&2
+      exit 1
+    fi
+  done
+
+  # Held through the open descriptor until this script ends, also when the SSH
+  # connection drops and the workflow is started again.
+  (umask 077 && : >> "$lock")
+  exec 9< "$lock"
+  if ! flock --exclusive --wait "$LOCK_TIMEOUT" 9; then
+    echo "ERROR: another deploy, backup or restore still holds $APP_DIR/$lock" >&2
+    echo "after ${LOCK_TIMEOUT}s. Nothing was changed." >&2
+    exit 75
+  fi
+  # Left by runs that were killed before they could clean up.
+  find . -maxdepth 1 -type d -name '.deploy-stage.*' -mmin +60 -exec rm -rf {} +
 
   # A private config keeps this short-lived login away from the host's own.
   docker_config=$(mktemp -d)
@@ -138,21 +193,25 @@ main() {
     ln -s "$HOME/.docker/cli-plugins" "$DOCKER_CONFIG/cli-plugins"
   fi
 
-  # Until the mv below, a failure leaves the live file and container alone.
-  docker login ghcr.io -u "$REPO_OWNER" --password-stdin < .ghcr-token
+  # Until the mv commands below, a failure leaves the live file and container alone.
+  docker login ghcr.io -u "$REPO_OWNER" --password-stdin < "$STAGE/token"
+  rm -f "$STAGE/token"
   # A file, not the SSH channel, for a second reason: if the connection drops
   # during `up`, Compose would die on its next write, after it has removed the
   # old container and before it starts the new one.
   (umask 077 && : > "$compose_log.new")
   mv -f "$compose_log.new" "$compose_log"
-  if ! docker compose -f "$next" pull bot >>"$compose_log" 2>&1; then
+  if ! compose_next pull bot >>"$compose_log" 2>&1; then
     echo "ERROR: could not pull $repo:$IMAGE_TAG. The running bot was not touched." >&2
     echo "Details are in $APP_DIR/$compose_log on the VPS." >&2
     exit 1
   fi
+  local wanted_image
+  wanted_image=$(docker image inspect --format '{{.Id}}' "$repo:$IMAGE_TAG")
   seed_history
 
-  mv -f "$next" docker-compose.yml
+  mv -f "$STAGE/backup-sqlite.sh" "$STAGE/restore-sqlite.sh" scripts/
+  mv -f "$STAGE/docker-compose.yml" docker-compose.yml
   # Always recreate: the restart count starts at 0 and the logs are fresh.
   local up=0
   docker compose up -d --remove-orphans --no-build --force-recreate >>"$compose_log" 2>&1 || up=$?
@@ -172,6 +231,8 @@ main() {
   [ "$ready" = 1 ] || fail "no bot.ready within ${READY_TIMEOUT}s."
   sleep "$SETTLE"
   check_up
+  [ "$(docker inspect --format '{{.Image}}' "$cid")" = "$wanted_image" ] ||
+    fail "the container does not run the image $repo:$IMAGE_TAG."
 
   if [ "$(tail -n 1 "$history" 2>/dev/null)" != "$IMAGE_TAG" ]; then
     echo "$IMAGE_TAG" >> "$history"

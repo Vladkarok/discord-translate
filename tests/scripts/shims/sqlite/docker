@@ -1,49 +1,100 @@
 #!/usr/bin/env bash
 # Fake docker for the backup and restore tests. The volume is the directory
-# $FAKE_VOLUME, and `docker run` executes its command on the host with the
-# mount points replaced by the real paths.
+# $FAKE_VOLUME, and exists when the directory does. `docker run` executes its
+# command on this machine, with /data replaced by that directory and the
+# repository in place of /app, so the scripts use the real better-sqlite3.
+#   FAKE_CONTAINER=1    a stopped bot container uses the volume
+#   FAKE_PULLED=<name>  the only image on this host (default: the one in the compose file)
+#   FAKE_MODE           what goes wrong
 set -euo pipefail
 : "${FAKE_VOLUME:?}" "${FAKE_STATE:?}"
 
-echo "docker $*" >> "$FAKE_STATE/calls.log"
+mode="${FAKE_MODE:-ok}"
+compose_image=ghcr.io/vladkarok/discord-translate:abc1234
+pulled="${FAKE_PULLED:-$compose_image}"
+# Without the program text of `node -e` and `sh -c`.
+call="docker $*"
+echo "${call%%$'\n'*}" >> "$FAKE_STATE/calls.log"
 
-case "$1" in
-  volume) ;;
-  compose) ;; # what `docker compose ps` prints outside the project directory
-  ps)
-    case "${FAKE_MODE:-ok}" in
+fake_run() {
+  local entrypoint="" mounted=0 args=() arg
+  while [[ "$1" == -* ]]; do
+    case "$1" in
+      --entrypoint)
+        entrypoint="$2"
+        shift 2
+        ;;
+      -v | --volume)
+        [ "$2" = test-volume:/data ] || exit 125
+        [ -d "$FAKE_VOLUME" ] || exit 125
+        mounted=1
+        shift 2
+        ;;
+      --network | --log-driver | --user | --workdir) shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  [ "$1" = "$pulled" ] || exit 125
+  shift
+  for arg in "$@"; do
+    if [ "$mounted" = 1 ]; then arg="${arg//\/data/$FAKE_VOLUME}"; fi
+    args+=("$arg")
+  done
+  cd "$(dirname "$0")/../../../.."
+  case "$entrypoint $mode" in
+    "node run-fails")
+      echo "partial output"
+      exit 1
+      ;;
+    "node run-truncates") "$entrypoint" "${args[@]}" | head -c 60 ;;
+    # The docker client dies while it sends the database to the container.
+    "sh install-cut-off")
+      if [[ "${args[1]}" == *sha256sum* ]]; then
+        head -c 5000 | "$entrypoint" "${args[@]}"
+      else
+        "$entrypoint" "${args[@]}"
+      fi
+      ;;
+    "sh save-fails")
+      if [[ "${args[1]}" == *sha256sum* ]]; then exit 99; fi
+      echo "partial output"
+      exit 1
+      ;;
+    *) "$entrypoint" "${args[@]}" ;;
+  esac
+}
+
+case "$1 ${2:-}" in
+  "volume inspect") [ -d "$FAKE_VOLUME" ] ;;
+  "volume create") mkdir -p "$FAKE_VOLUME" ;;
+  "image inspect") [ "$3" = "$pulled" ] ;;
+  "inspect --format") echo sha256:bot ;;
+  "compose config")
+    echo "compose in $PWD" >> "$FAKE_STATE/calls.log"
+    echo "$compose_image"
+    ;;
+  "ps -q")
+    [[ " $* " == *" volume=test-volume "* ]]
+    case "$mode" in
       ps-fails)
         echo "permission denied" >&2
         exit 1
         ;;
-      running) if [[ " $* " == *" volume=test-volume "* ]]; then echo fake-cid; fi ;;
+      running) echo fake-cid ;;
+      # The bot is started while the prompt is open.
+      started-later)
+        if [ -f "$FAKE_STATE/asked" ]; then echo fake-cid; fi
+        touch "$FAKE_STATE/asked"
+        ;;
     esac
     ;;
-  run)
+  "ps -aq")
+    [[ " $* " == *" volume=test-volume "* ]]
+    if [ "${FAKE_CONTAINER:-}" = 1 ]; then echo fake-cid; fi
+    ;;
+  "run "*)
     shift
-    while [ "$1" != alpine:3 ]; do
-      case "$1" in
-        -v)
-          case "$2" in
-            test-volume:/data | test-volume:/data:ro) ;;
-            *) exit 125 ;;
-          esac
-          shift 2
-          ;;
-        *) shift ;;
-      esac
-    done
-    shift
-    args=()
-    for arg in "$@"; do args+=("${arg//\/data/$FAKE_VOLUME}"); done
-    case "${FAKE_MODE:-ok}" in
-      run-fails)
-        echo "partial output"
-        exit 1
-        ;;
-      run-truncates) "${args[@]}" | head -c 60 ;;
-      *) "${args[@]}" ;;
-    esac
+    fake_run "$@"
     ;;
   *) exit 1 ;;
 esac

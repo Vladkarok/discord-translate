@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Only root may change an owner, so the tests record the call instead. It is
+# also the last step of a restore before the old files are touched.
+set -euo pipefail
+echo "chown $*" >> "$FAKE_STATE/calls.log"
+[ "${FAKE_MODE:-ok}" != install-fails ]

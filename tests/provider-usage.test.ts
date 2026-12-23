@@ -10,6 +10,7 @@ import {
 
 const PROVIDER = 'google';
 const LIMIT = 1000;
+const MONTH = currentBillingMonth();
 
 describe('currentBillingMonth', () => {
   it('formats YYYY-MM in UTC', () => {
@@ -26,7 +27,7 @@ describe('provider usage repository', () => {
     db = new Database(':memory:');
     runMigrations(db);
     usage = createProviderUsageRepository(db);
-    usage.ensure(PROVIDER, LIMIT);
+    usage.ensure(PROVIDER, LIMIT, MONTH);
   });
 
   afterEach(() => {
@@ -34,50 +35,50 @@ describe('provider usage repository', () => {
   });
 
   it('ensure is idempotent and does not reset usage', () => {
-    expect(usage.reserve(PROVIDER, 100)).toBe(true);
-    usage.ensure(PROVIDER, LIMIT);
+    expect(usage.reserve(PROVIDER, 100, MONTH)).toBe(true);
+    usage.ensure(PROVIDER, LIMIT, MONTH);
     expect(usage.get(PROVIDER)?.characters_used).toBe(100);
   });
 
   it('ensure applies a raised limit and keeps what was used', () => {
-    usage.reserve(PROVIDER, 900);
-    usage.ensure(PROVIDER, LIMIT + 500);
+    usage.reserve(PROVIDER, 900, MONTH);
+    usage.ensure(PROVIDER, LIMIT + 500, MONTH);
     expect(usage.get(PROVIDER)).toMatchObject({ monthly_limit: LIMIT + 500, characters_used: 900 });
-    expect(usage.reserve(PROVIDER, 600)).toBe(true);
+    expect(usage.reserve(PROVIDER, 600, MONTH)).toBe(true);
   });
 
   it('ensure applies a lowered limit, even below what was used', () => {
-    usage.reserve(PROVIDER, 900);
-    usage.ensure(PROVIDER, 500);
+    usage.reserve(PROVIDER, 900, MONTH);
+    usage.ensure(PROVIDER, 500, MONTH);
     expect(usage.get(PROVIDER)).toMatchObject({ monthly_limit: 500, characters_used: 900 });
-    expect(usage.reserve(PROVIDER, 1)).toBe(false);
+    expect(usage.reserve(PROVIDER, 1, MONTH)).toBe(false);
   });
 
   it('reserves up to the limit, including an exact fit', () => {
-    expect(usage.reserve(PROVIDER, 400)).toBe(true);
-    expect(usage.reserve(PROVIDER, 600)).toBe(true); // exactly at the cap
+    expect(usage.reserve(PROVIDER, 400, MONTH)).toBe(true);
+    expect(usage.reserve(PROVIDER, 600, MONTH)).toBe(true); // exactly at the cap
     expect(usage.get(PROVIDER)?.characters_used).toBe(LIMIT);
   });
 
   it('rejects a reservation that would overshoot, leaving usage untouched', () => {
-    expect(usage.reserve(PROVIDER, 950)).toBe(true);
-    expect(usage.reserve(PROVIDER, 51)).toBe(false);
+    expect(usage.reserve(PROVIDER, 950, MONTH)).toBe(true);
+    expect(usage.reserve(PROVIDER, 51, MONTH)).toBe(false);
     expect(usage.get(PROVIDER)?.characters_used).toBe(950);
   });
 
   it('rejects reservations for an unknown provider', () => {
-    expect(usage.reserve('nonexistent', 1)).toBe(false);
+    expect(usage.reserve('nonexistent', 1, MONTH)).toBe(false);
   });
 
   it('refunds a reservation', () => {
-    usage.reserve(PROVIDER, 300);
-    usage.refund(PROVIDER, 200);
+    usage.reserve(PROVIDER, 300, MONTH);
+    usage.refund(PROVIDER, 200, MONTH);
     expect(usage.get(PROVIDER)?.characters_used).toBe(100);
   });
 
   it('refund floors at zero', () => {
-    usage.reserve(PROVIDER, 100);
-    usage.refund(PROVIDER, 500);
+    usage.reserve(PROVIDER, 100, MONTH);
+    usage.refund(PROVIDER, 500, MONTH);
     expect(usage.get(PROVIDER)?.characters_used).toBe(0);
   });
 

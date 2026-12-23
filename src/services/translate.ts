@@ -27,7 +27,7 @@ import {
   type ProviderErrorKind,
   type TranslationProvider,
 } from '../providers/types.js';
-import type { ProviderUsageRepository } from '../db/provider-usage.js';
+import { currentBillingMonth, type ProviderUsageRepository } from '../db/provider-usage.js';
 import type { TranslationCacheRepository } from '../db/cache.js';
 import { log } from '../logger.js';
 
@@ -113,7 +113,7 @@ export interface TranslateServiceDeps {
 export const createTranslateService = (deps: TranslateServiceDeps) => {
   // Ensure the current month's row exists once at startup. Subsequent
   // months will lazily ensure on first call.
-  deps.usage.ensure(deps.provider.name, deps.providerMonthlyLimit);
+  deps.usage.ensure(deps.provider.name, deps.providerMonthlyLimit, currentBillingMonth());
   let lastEnsuredMonth = '';
 
   return async (req: TranslateRequest): Promise<TranslateOutcome> => {
@@ -170,14 +170,15 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
 
     // --- Quota reservation ---
     const payload = toHtmlPayload(masked);
-    const monthNow = new Date().toISOString().slice(0, 7);
-    if (monthNow !== lastEnsuredMonth) {
-      deps.usage.ensure(deps.provider.name, deps.providerMonthlyLimit);
-      lastEnsuredMonth = monthNow;
+    // Read once: the month can change before the reservation or the refund.
+    const month = currentBillingMonth();
+    if (month !== lastEnsuredMonth) {
+      deps.usage.ensure(deps.provider.name, deps.providerMonthlyLimit, month);
+      lastEnsuredMonth = month;
     }
 
     const billed = payload.length;
-    const reserved = deps.usage.reserve(deps.provider.name, billed);
+    const reserved = deps.usage.reserve(deps.provider.name, billed, month);
     if (!reserved) {
       log('warn', 'translate.quota_exceeded', { provider: deps.provider.name, billed });
       return failure('quota_exceeded');
@@ -200,7 +201,7 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
       const detail = (err instanceof Error ? err.message : String(err)).slice(0, MAX_LOGGED_DETAIL);
 
       if (isRefundSafe(kind)) {
-        deps.usage.refund(deps.provider.name, billed);
+        deps.usage.refund(deps.provider.name, billed, month);
         log('warn', 'translate.refunded', { kind, billed, detail });
       } else {
         log('warn', 'translate.kept_reservation', { kind, billed, detail });

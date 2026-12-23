@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -178,7 +179,8 @@ describe('scripts/deploy.sh', { timeout: 60_000 }, () => {
         'docker-compose.yml',
         'scripts',
       ]);
-      expect(statSync(appFile('.ops.lock')).mode & 0o077).toBe(0);
+      // Others may open it, so it also works after root created it.
+      expect(statSync(appFile('.ops.lock')).mode & 0o777).toBe(0o644);
       expect(readdirSync(join(sandbox, 'tmp'))).toEqual([]);
     });
 
@@ -293,7 +295,28 @@ describe('scripts/deploy.sh', { timeout: 60_000 }, () => {
     });
   });
 
+  it('works with a lock file that belongs to another user', () => {
+    writeFileSync(appFile('.ops.lock'), '', { mode: 0o444 });
+    expect(deploy().status).toBe(0);
+  });
+
+  it('copies to an application directory with a space in its name', () => {
+    const spaced = join(sandbox, 'my app');
+    renameSync(app, spaced);
+    app = spaced;
+    expect(deploy().status).toBe(0);
+    expect(read(appFile('docker-compose.yml'))).toContain(`:${NEW}\n`);
+  });
+
   describe('on failure', () => {
+    it('refuses while the container of an interrupted restore runs', () => {
+      const { status, output } = deploy({ FAKE_MODE: 'restore-runs' });
+      expect(status).toBe(75);
+      expect(output).toContain('interrupted restore');
+      expect(read(appFile('docker-compose.yml'))).toBe(LIVE_BEFORE);
+      expect(read(stateFile('tag'))).toBe(`${OLD}\n`);
+    });
+
     it('leaves the live file and container alone when the pull fails', () => {
       const { status, output } = deploy({ FAKE_MODE: 'pull-fails' });
       expect(status).not.toBe(0);

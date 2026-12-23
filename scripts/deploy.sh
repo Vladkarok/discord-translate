@@ -71,8 +71,9 @@ new_stage=".deploy-stage.${work##*.}"
 ssh "$target_alias" \
   "mkdir -p $(q "$app_dir")/scripts && mkdir -m 700 $(q "$app_dir/$new_stage")" </dev/null
 stage="$new_stage"
+# scp takes the path as it is: it uses SFTP, with no remote shell.
 scp -p "$rendered" scripts/backup-sqlite.sh scripts/restore-sqlite.sh \
-  "$target_alias:$(q "$app_dir/$stage")/"
+  "$target_alias:$app_dir/$stage/"
 
 # shellcheck disable=SC2029
 printf "%s" "$GHCR_TOKEN" | ssh "$target_alias" \
@@ -176,8 +177,11 @@ main() {
 
   # Held through the open descriptor until this script ends, also when the SSH
   # connection drops and the workflow is started again.
-  (umask 077 && : >> "$lock")
-  exec 9< "$lock"
+  # Readable by all, so a lock file created by root works for this user too.
+  if ! { [ -e "$lock" ] || (umask 022 && : >> "$lock"); } || ! exec 9< "$lock"; then
+    echo "ERROR: cannot open $APP_DIR/$lock. Nothing was changed." >&2
+    exit 1
+  fi
   if ! flock --exclusive --wait "$LOCK_TIMEOUT" 9; then
     echo "ERROR: another deploy, backup or restore still holds $APP_DIR/$lock" >&2
     echo "after ${LOCK_TIMEOUT}s. Nothing was changed." >&2
@@ -196,6 +200,16 @@ main() {
   # Until the mv commands below, a failure leaves the live file and container alone.
   docker login ghcr.io -u "$REPO_OWNER" --password-stdin < "$STAGE/token"
   rm -f "$STAGE/token"
+
+  # The lock does not cover a restore whose script was killed: its container
+  # goes on, and would replace the database under the new bot.
+  local restores
+  restores=$(docker ps -q --filter label=dt.restore)
+  if [ -n "$restores" ]; then
+    echo "ERROR: a container of an interrupted restore still runs. Nothing was changed." >&2
+    exit 75
+  fi
+
   # A file, not the SSH channel, for a second reason: if the connection drops
   # during `up`, Compose would die on its next write, after it has removed the
   # old container and before it starts the new one.

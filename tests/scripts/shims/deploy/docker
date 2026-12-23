@@ -107,6 +107,10 @@ case "$1" in
     out="${out//'{{.Image}}'/$image}"
     echo "$out"
     ;;
+  ps)
+    [ "$*" = 'ps -q --filter label=dt.restore' ]
+    if [ "$mode" = restore-runs ]; then echo restore-cid; fi
+    ;;
   logs) cat "$FAKE_STATE/bot.log" ;;
   images)
     if [ "$mode" = images-fails ]; then exit 1; fi

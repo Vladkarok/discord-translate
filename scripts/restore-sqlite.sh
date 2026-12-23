@@ -28,7 +28,8 @@ if [[ ! -f "$SRC" ]]; then
   exit 1
 fi
 
-if ! (umask 077 && : >> "$LOCK") || ! exec 9< "$LOCK"; then
+# Readable by all, so a lock file created by root works for the deploy user too.
+if ! { [[ -e "$LOCK" ]] || (umask 022 && : >> "$LOCK"); } || ! exec 9< "$LOCK"; then
   echo "error: cannot open the lock file '$LOCK'." >&2
   exit 1
 fi
@@ -176,7 +177,8 @@ fi
 
 echo "warning: about to replace the database in volume '$VOLUME'."
 CONFIRM=""
-read -r -p "type 'yes' to continue: " CONFIRM || true
+# With a limit, because deploys and backups wait for the lock meanwhile.
+read -r -t 600 -p "type 'yes' to continue: " CONFIRM || true
 if [[ "$CONFIRM" != "yes" ]]; then
   echo "aborted."
   exit 1
@@ -188,6 +190,7 @@ docker volume create "$VOLUME" >/dev/null
 
 # Save the files as they are, because the database may be too damaged to open.
 # As root, because it may also have the wrong owner. Status 3: no database.
+# Status 4: a WAL without its database, which can still hold all the data.
 mkdir -p -- "$APP_DIR/backups"
 SAFETY="$APP_DIR/backups/before-restore-$(date -u +%Y%m%dT%H%M%SZ).tgz"
 SAFETY_TMP=$(mktemp -- "$SAFETY.tmp.XXXXXX")
@@ -196,7 +199,10 @@ status=0
 helper --user root --volume "$VOLUME:/data" -- sh -c '
   set -eu
   cd /data
-  [ -e bot.sqlite ] || exit 3
+  if [ ! -e bot.sqlite ]; then
+    for file in bot.sqlite-wal bot.sqlite-journal; do [ ! -e "$file" ] || exit 4; done
+    exit 3
+  fi
   set -- ./bot.sqlite
   for file in ./bot.sqlite-wal ./bot.sqlite-shm ./bot.sqlite-journal; do
     if [ -e "$file" ]; then set -- "$@" "$file"; fi
@@ -207,6 +213,10 @@ helper --user root --volume "$VOLUME:/data" -- sh -c '
 if [[ "$status" = 3 ]]; then
   SAFETY=""
   echo "The volume has no database yet, so there is nothing to save."
+elif [[ "$status" = 4 ]]; then
+  echo "error: volume '$VOLUME' has a bot.sqlite-wal or -journal file but no bot.sqlite." >&2
+  echo "       It may hold data. Move it out of the volume first. Nothing was changed." >&2
+  exit 1
 # ln, unlike mv, never replaces an existing file.
 elif [[ "$status" != 0 ]] || ! check_members < "$SAFETY_TMP" ||
   ! ln -T -- "$SAFETY_TMP" "$SAFETY"; then
@@ -216,12 +226,29 @@ else
   echo "saved the current database -> $SAFETY"
 fi
 
-# Until the last two commands a failure leaves the old database as it was. The
-# old WAL goes first: next to the new database it would corrupt it. The
-# checksum catches a stream that was cut off.
+# Saving took a while, and somebody may have started the bot by hand.
+require_unused_volume
+
+# Until the new file is complete, a failure leaves the old database as it was.
+# The old WAL must go before the rename: next to the new database it would
+# corrupt it. So its rows are merged into the old database first, and an
+# interruption at any point leaves one complete database. If the merge fails,
+# as for a damaged database, the saved archive still has all of it. The
+# checksum catches a stream that was cut off. deploy.sh looks for the label.
 SUM=$(sha256sum < "$STAGE/bot.sqlite")
+MERGE_JS=$(cat <<'JS'
+const Database = require('better-sqlite3');
+try {
+  const db = new Database('/data/bot.sqlite', { fileMustExist: true });
+  db.pragma('journal_mode = DELETE');
+  db.close();
+} catch {
+  process.exitCode = 1;
+}
+JS
+)
 # shellcheck disable=SC2016 # expands in the container
-if ! helper -i --user root --volume "$VOLUME:/data" -- sh -c '
+if ! helper -i --label=dt.restore=1 --user root --workdir /app --volume "$VOLUME:/data" -- sh -c '
   set -eu
   new=/data/.bot.sqlite.restore # may be left over from an interrupted run
   trap "rm -f $new" EXIT
@@ -231,9 +258,13 @@ if ! helper -i --user root --volume "$VOLUME:/data" -- sh -c '
   chmod 644 "$new"
   chown 1000:1000 /data "$new"
   sync
+  if [ -e /data/bot.sqlite ]; then
+    node --input-type=commonjs -e "$2" ||
+      echo "note: could not merge the old WAL file; the saved archive has it." >&2
+  fi
   rm -f /data/bot.sqlite-wal /data/bot.sqlite-shm /data/bot.sqlite-journal
   mv -f "$new" /data/bot.sqlite
-' sh "$SUM" < "$STAGE/bot.sqlite"; then
+' sh "$SUM" "$MERGE_JS" < "$STAGE/bot.sqlite"; then
   echo "error: could not install the database in volume '$VOLUME'." >&2
   if [[ -n "$SAFETY" ]]; then
     echo "       The previous database is saved in $SAFETY" >&2

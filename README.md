@@ -169,9 +169,8 @@ The script checks the database in the archive before it changes anything,
 and refuses to run while the bot is up. It saves the current database to
 `backups/before-restore-<UTC time>.tgz` first, so you can undo the restore.
 
-The bot validates the schema on boot (`CREATE TABLE IF NOT EXISTS`),
-so a restored older snapshot is forward-compatible across normal
-schema-stable updates.
+An archive must hold all four tables of the bot. The script refuses any
+other database.
 
 ---
 

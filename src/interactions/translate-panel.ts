@@ -1,6 +1,7 @@
 /**
- * Component handlers for the translation panel: Source and Target menus,
- * Swap, Save target, and the Show/Hide toggle.
+ * The translation panel: the message with a translation and its controls, which
+ * are the Source and Target menus, Swap, Save target and the Show/Hide toggle.
+ * Every edit of that message after the translation is made here.
  *
  * Clicks overlap: a user can press Save while a translation is running, or
  * pick a third language before the second one is back. The rules that keep the
@@ -22,10 +23,13 @@
  *     repaint also sends the text of `shown` until one of them succeeds. Save
  *     does only that, because the user may be looking at another language.
  *   - A failed click puts the selection back to `shown`.
+ *   - The first edit has nothing to go back to. If it fails, the session ends
+ *     and the router replaces the message with an error text.
  */
 import {
   MessageFlags,
   type MessageComponentInteraction,
+  type MessageContextMenuCommandInteraction,
   type StringSelectMenuInteraction,
 } from 'discord.js';
 import type { Config } from '../config.js';
@@ -54,8 +58,48 @@ interface Click {
   readonly deps: PanelDeps;
 }
 
-/** Every edit of a translation message, its first one included. */
-export const paints = createPaintQueue();
+const paints = createPaintQueue();
+
+/** Shows the first translation of a message, with the panel collapsed. */
+export const openPanel = async (
+  interaction: MessageContextMenuCommandInteraction,
+  originalText: string,
+  target: string,
+  outcome: TranslateSuccess,
+  sessions: SessionStore,
+): Promise<void> => {
+  const pair: LanguagePair = { source: 'auto', target };
+  const payload = renderTranslation(outcome);
+  const { id, session } = sessions.create({
+    userId: interaction.user.id,
+    originalText,
+    currentSource: pair.source,
+    currentTarget: pair.target,
+    selectionRev: 0,
+    shown: pair,
+    shownPayload: payload,
+    shownInDoubt: false,
+    detectedSource: outcome.sourceLanguage,
+    savedTarget: null,
+    panelExpanded: false,
+  });
+
+  // Queued, because Discord can show the panel before it answers: a click on it
+  // then waits until this edit is known to have worked.
+  await paints.run(id, async () => {
+    try {
+      await interaction.editReply({
+        content: payload.content,
+        embeds: payload.embeds ?? [],
+        components: panelFor(id, session),
+      });
+    } catch (err: unknown) {
+      // Without a session, no click can paint over the router's error text.
+      sessions.delete(id);
+      throw err;
+    }
+  });
+};
 
 export const handleTranslatePanel = async (
   interaction: MessageComponentInteraction,
@@ -308,10 +352,7 @@ const swappableSource = (session: TranslationSession): string | null => {
   return source !== null && isValidLang(source) && source !== session.currentTarget ? source : null;
 };
 
-export const panelFor = (
-  sessionId: string,
-  session: TranslationSession,
-): ReturnType<typeof buildPanel> =>
+const panelFor = (sessionId: string, session: TranslationSession): ReturnType<typeof buildPanel> =>
   buildPanel({
     sessionId,
     currentSource: session.currentSource,

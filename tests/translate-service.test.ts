@@ -181,6 +181,66 @@ describe('translate service', () => {
     expect(usage.get('fake')?.characters_used).toBe('hello'.length);
   });
 
+  describe('when the month ends during a request', () => {
+    const JANUARY = new Date('2026-01-31T23:59:59.900Z');
+    const FEBRUARY = new Date('2026-02-01T00:00:00.100Z');
+
+    const used = (): unknown =>
+      db
+        .prepare('SELECT billing_month, characters_used FROM provider_usage ORDER BY billing_month')
+        .all();
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: JANUARY });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('refunds the month that was charged', async () => {
+      const rejectInFebruary = vi.fn((): Promise<TranslateResult> => {
+        vi.setSystemTime(FEBRUARY);
+        return Promise.reject(new ProviderError('rate_limited', 'slow down'));
+      });
+      const service = buildService(echoProvider(rejectInFebruary).provider);
+      // Someone else's request has already been charged to February.
+      const usage = createProviderUsageRepository(db);
+      usage.ensure('fake', LIMIT, '2026-02');
+      usage.reserve('fake', 100, '2026-02');
+
+      await service({ text: 'hello', targetLanguage: 'en' });
+      expect(rejectInFebruary).toHaveBeenCalledOnce();
+      expect(used()).toEqual([
+        { billing_month: '2026-01', characters_used: 0 },
+        { billing_month: '2026-02', characters_used: 100 },
+      ]);
+    });
+
+    it('does not mistake a month without a row for a used-up quota', async () => {
+      const usage = createProviderUsageRepository(db);
+      let ready = false; // the service also calls ensure when it is created
+      const service = createTranslateService({
+        provider: echoProvider().provider,
+        usage: {
+          ...usage,
+          ensure: (...args) => {
+            usage.ensure(...args);
+            if (ready) vi.setSystemTime(FEBRUARY);
+          },
+        },
+        cache: createTranslationCacheRepository(db),
+        providerMonthlyLimit: LIMIT,
+        storeSourceText: false,
+      });
+      ready = true;
+
+      const outcome = await service({ text: 'hello', targetLanguage: 'en' });
+      expect(outcome).toMatchObject({ ok: true });
+      expect(used()).toEqual([{ billing_month: '2026-01', characters_used: 5 }]);
+    });
+  });
+
   it('fails with placeholder_corruption when the provider loses a placeholder', async () => {
     const { provider } = echoProvider((input) =>
       Promise.resolve({

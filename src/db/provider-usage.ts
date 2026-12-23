@@ -12,6 +12,10 @@
  * If 0 rows are affected the reservation would overshoot — reject before
  * the HTTP call. Per plan refund rules, only `refund()` on
  * definitely-not-billed failures (see providers/types.ts § isRefundSafe).
+ *
+ * Callers take the billing month once per request and pass it to every call:
+ * a month can end while the provider is working, and the refund has to reach
+ * the row that was charged.
  */
 import type { Database as DatabaseType } from 'better-sqlite3';
 
@@ -25,21 +29,22 @@ export interface ProviderUsageRow {
 
 export interface ProviderUsageRepository {
   /**
-   * Ensure a row exists for the current billing month and carries the
+   * Ensure a row exists for the billing month and carries the
    * configured limit. Called at startup, so a changed limit applies to the
    * running month; characters already used are kept.
    */
-  ensure(provider: string, monthlyLimit: number): void;
+  ensure(provider: string, monthlyLimit: number, month: string): void;
   /**
    * Atomic check-and-reserve. Returns true on success, false if the
-   * reservation would overshoot the configured monthly limit.
+   * reservation would overshoot the configured monthly limit. The month
+   * needs a row, see `ensure`.
    */
-  reserve(provider: string, characters: number): boolean;
+  reserve(provider: string, characters: number, month: string): boolean;
   /**
-   * Refund a previously-reserved amount. Call only on refund-safe
+   * Refund an amount reserved in `month`. Call only on refund-safe
    * provider errors (see ProviderError kind).
    */
-  refund(provider: string, characters: number): void;
+  refund(provider: string, characters: number, month: string): void;
   /**
    * Snapshot for `/quota status` (M5).
    */
@@ -77,12 +82,10 @@ export const createProviderUsageRepository = (db: DatabaseType): ProviderUsageRe
   const now = (): string => new Date().toISOString();
 
   return {
-    ensure(provider, monthlyLimit) {
-      const month = currentBillingMonth();
+    ensure(provider, monthlyLimit, month) {
       stmts.upsert.run(provider, month, monthlyLimit, now());
     },
-    reserve(provider, characters) {
-      const month = currentBillingMonth();
+    reserve(provider, characters, month) {
       // Wrap in a transaction so future per-user daily caps (if reintroduced)
       // can slot in here without changing call sites.
       const tx = db.transaction((p: string, m: string, n: number) => {
@@ -100,8 +103,7 @@ export const createProviderUsageRepository = (db: DatabaseType): ProviderUsageRe
         throw err;
       }
     },
-    refund(provider, characters) {
-      const month = currentBillingMonth();
+    refund(provider, characters, month) {
       stmts.refund.run(characters, now(), provider, month);
     },
     get(provider) {

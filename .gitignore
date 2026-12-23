@@ -34,6 +34,9 @@ backups/
 *.sqlite-shm
 *.sqlite-wal
 
+# Lock of the deploy, backup and restore scripts
+.ops.lock
+
 # --- Logs / OS ---
 *.log
 .DS_Store

@@ -155,50 +155,105 @@ docker compose down -v                      # ALSO delete the named volume — D
 ## Backups
 
 The bot owns one piece of stateful data: the SQLite file inside the
-`bot-data` named volume. Two scripts in `scripts/` automate this. Run
-them from the clone, or from the app directory in production.
+`bot-data` named volume. Two scripts in `scripts/` back it up and restore
+it. Run them from the clone, or from the app directory in production.
 
 ```bash
-# Snapshot
 ./scripts/backup-sqlite.sh ./backups/dt-$(date +%Y%m%d-%H%M).tgz
 ```
 
-For a daily backup at 04:00, create the directory first. Cron opens the
-log file before the script runs, so without the directory the job never
-starts.
+You do not have to stop the bot. The script starts a short-lived container
+from the bot's own image, copies the database with SQLite's online backup
+and checks the copy. The archive holds one file, `./bot.sqlite`, with
+everything the bot had saved at that moment. If a run fails, the file that
+was there before stays as it was.
+
+### Daily backup
+
+Create the directory first. Cron opens the log file before the script
+runs, so without the directory the job never starts.
 
 ```bash
 mkdir -p backups
 crontab -e
 # Add this line, with your own directory:
-0 4 * * * cd $HOME/discord-translate && ./scripts/backup-sqlite.sh ./backups/dt-$(date +\%Y\%m\%d).tgz >> ./backups/cron.log 2>&1
+0 4 * * * cd $HOME/apps/discord-translate && ./scripts/backup-sqlite.sh ./backups/dt-day-$(date +\%d).tgz > ./backups/cron.log 2>&1
 ```
 
-Nothing deletes old backups or copies them off the VPS. Set up both
-yourself.
+This runs at 04:00 and names the file after the day of the month. There
+are at most 31 files. Each one is replaced when that day comes again, so
+you can go back about a month. If a run fails, the older file for that day
+stays, so look at `backups/cron.log` now and then. A good run ends with a
+line that starts with `ok:`.
 
-The script writes to a temporary file and replaces the output only when
-the archive is complete. It copies the live database, so a write at the
-wrong moment can still make that copy inconsistent. For a guaranteed good
-copy, run `docker compose stop bot` before it and `docker compose start
-bot` after it.
+Nothing copies the backups off the VPS. Set that up yourself.
+
+### Settings
 
 Both scripts expect the database at `/data/bot.sqlite`, so leave
 `DATABASE_PATH` at its default. They use the volume
 `discord-translate_bot-data`. Compose takes the first part of that name
 from the directory name, so set `DT_VOLUME_NAME` if yours differs.
 
-Restore, with the bot stopped:
+They run the image of the bot's container, also when it is stopped. If
+there is no container, they run the image named in `docker-compose.yml`.
+Set `DT_IMAGE` to use another one. They never pull an image.
+
+## Restore
+
+Stop the bot, restore, and start it again:
 
 ```bash
 docker compose down
-./scripts/restore-sqlite.sh ./backups/dt-20260601.tgz
+./scripts/restore-sqlite.sh ./backups/dt-day-01.tgz
 docker compose up -d
 ```
 
-The restore script refuses to run while a container uses the volume. It
-also refuses a damaged archive, or one without `./bot.sqlite` at the top
-level, before it changes anything.
+The script does this:
+
+1. It checks the archive and the database in it. If something is wrong, it
+   stops and changes nothing.
+2. It asks you to type `yes`.
+3. It saves the current database to
+   `backups/before-restore-<UTC time>.tgz` in the app directory and prints
+   that path. If this fails, it stops and changes nothing.
+4. It puts the new database in place of the current one.
+
+It refuses to run while a container uses the volume, or while a deploy or
+a backup runs. While it waits for your `yes`, deploys and backups wait too
+and fail after some minutes.
+
+Older archives that also contain `bot.sqlite-wal` and `bot.sqlite-shm`
+still work.
+
+### Undo a restore
+
+Restore the file that the script printed:
+
+```bash
+docker compose down
+./scripts/restore-sqlite.sh ./backups/before-restore-20261223T040000Z.tgz
+docker compose up -d
+```
+
+If the replaced database was damaged, its copy is damaged too and the
+script refuses it. Nothing deletes the `before-restore` files. Remove them
+when you no longer need them.
+
+### Restore on a new host
+
+The script needs the bot's image on the host. The volume does not have to
+exist.
+
+- **Production:** set up `.env` and run the Deploy workflow. It brings the
+  image and the scripts, and starts the bot with an empty database. Then
+  copy the backup to the VPS and follow the steps under
+  [Restore](#restore).
+- **Clone:** set up `.env`, run `docker compose build`, then
+  `./scripts/restore-sqlite.sh` with your backup, then
+  `docker compose up -d`.
+
+### Archives in the old format
 
 Archives made with the old `docker run ... tar` command from the header
 of `docker-compose.yml` have the database in `data/`. Repack them first:
@@ -208,9 +263,7 @@ mkdir old && tar -xzf old-backup.tgz -C old
 tar --owner=1000 --group=1000 -czf repacked.tgz -C old/data .
 ```
 
-The bot runs as user 1000 and must own the files.
-
-What's in a backup:
+### What is in a backup
 
 - `users` table — allowlisted friend Discord IDs and their saved
   target language / server-usage flag

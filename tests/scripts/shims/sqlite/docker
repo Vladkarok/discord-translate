@@ -75,6 +75,7 @@ case "$1 ${2:-}" in
     ;;
   "ps -q")
     [[ " $* " == *" volume=test-volume "* ]]
+    echo asked >> "$FAKE_STATE/asked"
     case "$mode" in
       ps-fails)
         echo "permission denied" >&2
@@ -82,10 +83,9 @@ case "$1 ${2:-}" in
         ;;
       running) echo fake-cid ;;
       # The bot is started while the prompt is open.
-      started-later)
-        if [ -f "$FAKE_STATE/asked" ]; then echo fake-cid; fi
-        touch "$FAKE_STATE/asked"
-        ;;
+      started-later) if [ "$(wc -l < "$FAKE_STATE/asked")" -ge 2 ]; then echo fake-cid; fi ;;
+      # The bot is started after the prompt.
+      started-last) if [ "$(wc -l < "$FAKE_STATE/asked")" -ge 3 ]; then echo fake-cid; fi ;;
     esac
     ;;
   "ps -aq")

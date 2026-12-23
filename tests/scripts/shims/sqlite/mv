@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The real mv, except that the last step of a restore can fail.
+set -euo pipefail
+if [ "${FAKE_MODE:-ok}" = swap-fails ] && [[ "$*" == *.bot.sqlite.restore* ]]; then exit 1; fi
+PATH="${PATH#*:}" exec mv "$@"

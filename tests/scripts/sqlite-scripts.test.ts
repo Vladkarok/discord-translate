@@ -287,7 +287,7 @@ describe('scripts/backup-sqlite.sh', { timeout: 60_000 }, () => {
       env: { ...environment({}), HOME: sandbox },
     });
     expect(status).toBe(0);
-    expect(statSync(join(app, '.ops.lock')).mode & 0o077).toBe(0);
+    expect(statSync(join(app, '.ops.lock')).mode & 0o777).toBe(0o644);
     expect(read(join(backups, 'cron.log'))).toMatch(/^ok: .*\n$/);
     const [day] = readdirSync(backups).filter((name) => name !== 'cron.log');
     expect(day).toMatch(/^dt-day-\d\d\.tgz$/);
@@ -565,6 +565,42 @@ describe('scripts/restore-sqlite.sh', { timeout: 60_000 }, () => {
     expect(safetyArchives()).toHaveLength(saved);
     expect(readdirSync(backups)).toHaveLength(1 + saved);
     if (saved) expect(output).toContain(`is saved in ${safetyArchives()[0]}`);
+  });
+
+  it('keeps the rows of the old WAL when the last step fails', () => {
+    const { status, output } = restore(pack('good.tgz', goodSource()), { mode: 'swap-fails' });
+    expect(status).toBe(1);
+    expect(output).toContain(`is saved in ${safetyArchives()[0]}`);
+    expect(readdirSync(volume)).toEqual(['bot.sqlite']);
+    expect(readUsers(volume)).toEqual(['current', 'current-wal']);
+  });
+
+  it('does not delete a WAL that has lost its database', () => {
+    rmSync(live());
+    before = snapshot(volume);
+    const { status, output } = restore(pack('good.tgz', goodSource()));
+    expect(status).toBe(1);
+    expect(output).toContain('It may hold data');
+    expect(snapshot(volume)).toEqual(before);
+    expect(readdirSync(backups)).toEqual(['good.tgz']);
+  });
+
+  it('notices a bot that was started while the current database was saved', () => {
+    const archive = pack('good.tgz', goodSource());
+    const { status, output } = restore(archive, { mode: 'started-last' });
+    expect(status).toBe(1);
+    expect(output).toContain('saved the current database');
+    expect(output).toContain('a running container uses volume');
+    expectUntouched();
+  });
+
+  it('marks the container that replaces the database, for deploy.sh', () => {
+    expect(restore(pack('good.tgz', goodSource())).status).toBe(0);
+    const marked = calls()
+      .split('\n')
+      .filter((call) => call.includes('--label=dt.restore=1'));
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toContain('test-volume:/data');
   });
 
   it.each([

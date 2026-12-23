@@ -190,9 +190,10 @@ crontab -e
 
 This runs at 04:00 and names the file after the day of the month. There
 are at most 31 files. Each one is replaced when that day comes again, so
-you can go back about a month. If a run fails, the older file for that day
-stays, so look at `backups/cron.log` now and then. A good run ends with a
-line that starts with `ok:`.
+you can go back about a month. `backups/cron.log` shows the last run only;
+a good one ends with a line that starts with `ok:`. If a run fails, the
+older file for that day stays. So check the dates with `ls -l backups`
+before you restore one.
 
 Nothing copies the backups off the VPS. Set that up yourself.
 
@@ -229,7 +230,12 @@ The script does this:
 
 It refuses to run while a container uses the volume, or while a deploy or
 a backup runs. While it waits for your `yes`, deploys and backups wait too
-and fail after some minutes.
+and fail after some minutes. It gives up after 10 minutes.
+
+If the script fails or is interrupted, do not start the bot yet. Run
+`docker ps` and wait until no restore container is left. The volume then
+holds either the old or the new database. If the script printed the path of
+a saved archive, that file has the old one.
 
 Older archives that also contain `bot.sqlite-wal` and `bot.sqlite-shm`
 still work.

@@ -34,7 +34,8 @@ fi
 
 # Shared: backups may overlap, but a restore must not replace the files that
 # this script is reading. Longer than a deploy normally takes.
-if ! (umask 077 && : >> "$LOCK") || ! exec 9< "$LOCK"; then
+# Readable by all, so a lock file created by root works for the deploy user too.
+if ! { [[ -e "$LOCK" ]] || (umask 022 && : >> "$LOCK"); } || ! exec 9< "$LOCK"; then
   echo "error: cannot open the lock file '$LOCK'." >&2
   exit 1
 fi

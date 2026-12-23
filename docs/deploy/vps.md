@@ -322,7 +322,8 @@ docker compose logs bot | grep 'translate.quota_exceeded'
 | `translate.failed`, `panel.translate_failed` | What the user was told, for example `auth_error`. The second one is a change made in the panel |
 
 `translate.refunded` and `translate.kept_reservation` carry the reason in
-`kind` and Google's own message in `detail`.
+`kind`. `detail` holds Google's own message, or an error code such as
+`ENOTFOUND` when the request did not get an answer.
 
 The logger never writes message bodies. Logged fields are user IDs,
 language codes, character counts, and billing categories. Google's

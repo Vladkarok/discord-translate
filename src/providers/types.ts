@@ -50,7 +50,6 @@ export class ProviderError extends Error {
   constructor(
     public readonly kind: ProviderErrorKind,
     message: string,
-    public override readonly cause?: unknown,
   ) {
     super(message);
     this.name = 'ProviderError';

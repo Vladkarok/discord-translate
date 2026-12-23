@@ -29,6 +29,23 @@ describe('OWNER_DISCORD_ID', () => {
   );
 });
 
+describe('GOOGLE_TRANSLATE_API_KEY', () => {
+  it('is trimmed, as fetch would do with the header', () => {
+    vi.stubEnv('GOOGLE_TRANSLATE_API_KEY', ' AIza-synthetic_KEY\r\n');
+    expect(loadConfig().GOOGLE_TRANSLATE_API_KEY).toBe('AIza-synthetic_KEY');
+  });
+
+  it.each(['MARK\nER', 'MARK\rER', 'MARK ER', 'MARK\u0416ER'])(
+    'refuses %j at startup without repeating it',
+    (value) => {
+      vi.stubEnv('GOOGLE_TRANSLATE_API_KEY', value);
+      expect(() => loadConfig()).toThrow(
+        /^Invalid environment: GOOGLE_TRANSLATE_API_KEY: must be printable ASCII without spaces or line breaks$/,
+      );
+    },
+  );
+});
+
 describe('unknown variables', () => {
   it('ignores removed settings that an existing .env still carries', () => {
     const expected = loadConfig();

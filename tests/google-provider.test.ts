@@ -1,5 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { createGoogleProvider } from '../src/providers/google.js';
 import { ProviderError } from '../src/providers/types.js';
@@ -121,6 +122,29 @@ describe('createGoogleProvider — response handling', () => {
     await expect(attempt).rejects.toBeInstanceOf(ProviderError);
     await expect(attempt).rejects.toMatchObject({ kind: 'transient' });
     await expect(attempt).rejects.toThrow(/timed out/);
+  });
+
+  it('names a failed request by its code, never by text that can quote the key', async () => {
+    const failWith = async (apiKey: string, fetchImpl: typeof fetch): Promise<unknown> =>
+      createGoogleProvider({ apiKey, fetchImpl })
+        .translate({ text: 'a', targetLanguage: 'en' })
+        .catch((err: unknown) => err);
+
+    // Node's own fetch builds the headers and throws before it connects.
+    const badHeader = await failWith('MARK\nER', (_input, init) =>
+      fetch('http://127.0.0.1:1', init),
+    );
+    expect(badHeader).toMatchObject({ kind: 'transient', message: 'network error: TypeError' });
+    expect(inspect(badHeader)).not.toContain('MARK');
+
+    for (const code of ['ENOTFOUND', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT']) {
+      const cause = Object.assign(new Error('MARKER'), { code });
+      const failed = await failWith('MARKER', () =>
+        Promise.reject(new TypeError('fetch failed', { cause })),
+      );
+      expect(failed).toMatchObject({ kind: 'transient', message: `network error: ${code}` });
+      expect(inspect(failed)).not.toContain('MARKER');
+    }
   });
 
   // Both start a real server: the point is what fetch does once the headers

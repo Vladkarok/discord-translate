@@ -235,7 +235,8 @@ and fail after some minutes. It gives up after 10 minutes.
 If the script fails or is interrupted, do not start the bot yet. Run
 `docker ps` and wait until no restore container is left. The volume then
 holds either the old or the new database. If the script printed the path of
-a saved archive, that file has the old one.
+a saved archive, that file has the old one. Trust that file more than the
+volume if the old database was damaged.
 
 Older archives that also contain `bot.sqlite-wal` and `bot.sqlite-shm`
 still work.

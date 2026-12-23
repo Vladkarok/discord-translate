@@ -1,54 +1,49 @@
 # State
 
 **Protocol version:** 2
-**Updated:** 2026-12-22T02:12:42+01:00
+**Updated:** 2026-12-23T10:43:27+01:00
 **Tool last wrote:** Claude Code
 **Branch:** master
-**Last code commit:** fa780a594e31cb2e81f646aa0690956a46457ec5 docs: match the new application behaviour
+**Last code commit:** 51ca6bc59bb7595eb94bd8c214e858b5a5380c45 docs: say which copy to trust after an interrupted restore
 **Code worktree:** clean
 **Tracked dirty code paths:** none
 **Relevant untracked code paths:** none
 **Active task:** none
-**Latest session read:** docs/agent/sessions/2026-12-17-000305-claude-dependency-refresh.md
+**Latest session read:** docs/agent/sessions/2026-12-22-021242-claude-review-fixes-shipped.md
 
 ## Now
 
-Fixes from a full project review are live. PR #3 (deploy pipeline,
-backup scripts, docs) and PR #4 (the bot) are merged; prod runs
-`ghcr.io/vladkarok/discord-translate:fa780a5`, 0 restarts at the check.
-The new behaviour has not been tried in live Discord yet.
+PR #5, the fixes from a GPT Astra review, is live: prod runs
+`ghcr.io/vladkarok/discord-translate:51ca6bc`, 0 restarts at the check.
+Backup, restore into a temporary volume and a Google call were checked in
+production. Nobody has clicked in Discord since this deploy.
 
 ## Resume prompt
 
-Ask the owner for the results of the live checks under "Next" item 1,
-and compare them with `docker compose logs bot` on the VPS. The friend
-click in a DM matters most: the panel now runs `resolveAccess`, which
-refuses a click if Discord sends no context, and the owner would not see
-that. If friends are locked out, fix it in
-`src/interactions/translate-panel.ts` or roll back with
-`gh workflow run deploy.yml -f image_tag=a5dc303` (same pipeline, old
-bot code). `master` is ahead of origin by memory-only commits that wait
-for `publish session`. The owner's uncommitted edits in `AGENTS.md`,
-`CLAUDE.md` and `.codex/notes.md` are his: do not commit, stash or
-revert them unless he asks. Use Node 22 (`mise exec node@22 --`);
-`better-sqlite3` does not load on the default Node 26.
+Ask the owner for one translation with Swap and Save after the deploy of
+2026-12-23, and compare it with `docker compose logs bot` on the VPS. A
+friend's panel click in a DM is still untested: the panel refuses a click
+if Discord sends no context, and the owner would not see that. Look for
+`panel.denied`. Roll back with
+`gh workflow run deploy.yml -f image_tag=fa780a5`. `master` is ahead of
+origin by memory-only commits that wait for `publish session`. The owner's
+uncommitted edits in `AGENTS.md`, `CLAUDE.md` and `.codex/notes.md` are
+theirs: do not commit, stash or revert them unless asked. Use Node 22
+(`mise exec node@22 --`); `better-sqlite3` does not load on the default
+Node 26.
 
 ## In flight
 
-- Live checks after PR #4, none done yet.
 - Memory in flight, not committed: owner's edits in `AGENTS.md`,
   `CLAUDE.md`, `.codex/notes.md`.
 - Unpushed on `master`: memory-only commits, including this save.
 
 ## Next
 
-1. (Owner) Live checks: a three-line message keeps three lines; a
-   forwarded message translates; Swap and Save work; a friend translates
-   and clicks the panel in a DM.
+1. (Owner) One live translation with Swap and Save; later a friend's panel
+   click in a DM.
 2. (Owner) `publish session` when ready.
-3. (Owner, optional) Second review by GPT Astra once it is free; the
-   owner asked to wait for that.
-4. Follow-up PRs, none started: GitHub Actions majors; move off Node 22
+3. Follow-up PRs, none started: GitHub Actions majors; move off Node 22
    (end of life 2027-04-30); `.github/dependabot.yml`; eslint 10.
 
 ## Open questions / blockers
@@ -57,19 +52,20 @@ revert them unless he asks. Use Node 22 (`mise exec node@22 --`);
   wrong language whenever detection was right.
 - Say "Already in <language>" when the text is already in the target
   language? Recommended: yes, only if the text also came back unchanged.
-- Daily backup with a copy off the VPS? Recommended: yes. No backup job
-  was found in the VPS user's crontab. Leaving the translation cache out
-  of backups needs a database-level snapshot first.
-- Cleanup of merged worktrees and branches (see the session file).
+- Copy the daily backup off the VPS? Recommended: yes. The copies are on the
+  same disk as the live database, and nothing reports a failed run.
 
 ## Environments
 
-- VPS (`ssh kc-vprojects`): image `:fa780a5`, started
-  2026-12-22T01:10:49Z. Healthy tags in `.deployed-tags`: `6c48496`,
-  `a5dc303`, `fa780a5`. Compose output of the latest deploy is in
-  `deploy.log` there (private: it can quote `.env`). SQLite in named
-  volume `discord-translate_bot-data`.
+- VPS (`ssh kc-vprojects`): image `:51ca6bc`, started
+  2026-12-23T09:25:42Z. Healthy tags in `.deployed-tags`: `6c48496`,
+  `a5dc303`, `fa780a5`, `51ca6bc`; the last three images are kept. Compose
+  output of the latest deploy is in `deploy.log` there (private: it can
+  quote `.env`). SQLite in named volume `discord-translate_bot-data`.
   verify-with: `ssh kc-vprojects 'cd apps/discord-translate && docker compose ps && cat .deployed-tags'`
+- Backup: the VPS user's crontab, daily at 04:00, `backups/dt-day-DD.tgz`.
+  `backups/cron.log` holds the last run only.
+  verify-with: `ssh kc-vprojects 'cd apps/discord-translate && ls -l backups && cat backups/cron.log'`
 - Deploy: a push to `master` runs CI, then build, then deploy. Manual
   runs need an explicit SHA; `latest` is no longer published.
   verify-with: `gh run list --workflow deploy.yml --limit 3`

@@ -89,3 +89,11 @@ Entry format:
   limited to collaborators because of the self-hosted runner.
 - Live Discord checks are still open.
 - see: docs/agent/sessions/2026-12-22-021242-claude-review-fixes-shipped.md
+
+## 2026-12-23 10:43 claude astra-review-shipped
+
+- GPT Astra review of PRs #3 and #4; fixes merged as PR #5, prod on
+  `:51ca6bc`, tests 306 → 376. Daily backup runs on the VPS since 2026-12-22.
+- Decision: backups use SQLite's online backup; a restore checks first and
+  can be undone.
+- see: docs/agent/sessions/2026-12-23-104327-claude-astra-review-shipped.md

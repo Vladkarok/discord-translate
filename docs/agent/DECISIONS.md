@@ -51,3 +51,4 @@ Read on demand (look up "when did we decide X?"), not loaded on every
 2026-12-16 · Dependency refresh = patch/minor only inside current majors (PR #2, rebase merge); Node 22 base, eslint 9 and GitHub Actions majors go in separate PRs · docs/agent/sessions/2026-12-17-000305-claude-dependency-refresh.md
 2026-12-22 · Deploys take commit SHAs only (no `latest`), gated on CI and `bot.ready`; rollback stays manual · docs/agent/sessions/2026-12-22-021242-claude-review-fixes-shipped.md
 2026-12-22 · Public repo with a self-hosted runner: PRs from collaborators only, approval for all external workflow runs · docs/agent/sessions/2026-12-22-021242-claude-review-fixes-shipped.md
+2026-12-23 · Backup = SQLite online backup in the bot's image, 31 day-of-month slots on the VPS; restore validates first and saves the current database; deploy, backup and restore share `.ops.lock` · docs/agent/sessions/2026-12-23-104327-claude-astra-review-shipped.md

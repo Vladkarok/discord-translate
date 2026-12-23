@@ -8,7 +8,7 @@
  *
  * Billing: Google bills the total length of the `q` strings sent,
  * including HTML markup (so our `<span translate="no">` wrappers count).
- * `billedCharacters` reflects that.
+ * The translate service counts the same characters against the quota.
  *
  * v1 uses format=html so we can wrap placeholders in
  * `<span translate="no">` and have Google leave them alone (per its
@@ -18,7 +18,7 @@
  */
 import { z } from 'zod';
 import { SUPPORTED_LANG_CODES } from '../languages.js';
-import { ProviderError, type TranslationProvider } from './types.js';
+import { ProviderError, type TranslateInput, type TranslationProvider } from './types.js';
 
 const ENDPOINT = 'https://translation.googleapis.com/language/translate/v2';
 const PROVIDER_NAME = 'google';
@@ -28,6 +28,10 @@ const PROVIDER_NAME = 'google';
 // provider-supported list.
 const SUPPORTED_TARGETS = new Set<string>(SUPPORTED_LANG_CODES);
 const SUPPORTED_SOURCES = new Set<string>([...SUPPORTED_LANG_CODES, 'auto']);
+
+const isSupported = (input: TranslateInput): boolean =>
+  SUPPORTED_SOURCES.has(input.sourceLanguage ?? 'auto') &&
+  SUPPORTED_TARGETS.has(input.targetLanguage);
 
 export interface GoogleProviderOptions {
   readonly apiKey: string;
@@ -60,13 +64,8 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
   return {
     name: PROVIDER_NAME,
 
-    supports(input) {
-      const src = input.sourceLanguage ?? 'auto';
-      return SUPPORTED_SOURCES.has(src) && SUPPORTED_TARGETS.has(input.targetLanguage);
-    },
-
     async translate(input) {
-      if (!this.supports(input)) {
+      if (!isSupported(input)) {
         throw new ProviderError(
           'unsupported_language',
           `unsupported language pair: ${input.sourceLanguage ?? 'auto'} -> ${input.targetLanguage}`,
@@ -125,15 +124,9 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
       }
       const [translation] = parsed.data.data.translations;
 
-      const detected = !input.sourceLanguage || input.sourceLanguage === 'auto';
-
       return {
-        provider: PROVIDER_NAME,
-        sourceLanguage: translation.detectedSourceLanguage ?? input.sourceLanguage ?? null,
-        targetLanguage: input.targetLanguage,
         translatedText: translation.translatedText,
-        detected,
-        billedCharacters: input.text.length, // Google bills q-string length
+        detectedLanguage: translation.detectedSourceLanguage ?? null,
       };
     },
   };

@@ -7,6 +7,7 @@
  *   - total embed payload   = 6000 chars
  *
  * Strategy:
+ *   - Text that is already in the target language → one line that says so.
  *   - Short translations  → content-only render (the common path).
  *   - Long translations   → translation body moves into an embed
  *     (description ≤ 4096), original-text echo gets its own embed if
@@ -14,6 +15,7 @@
  *     Discord CDN URLs are publicly reachable).
  */
 import { EmbedBuilder } from 'discord.js';
+import { languageLabel } from '../languages.js';
 import type { TranslateSuccess } from '../services/translate.js';
 
 const MAX_CONTENT = 2000;
@@ -35,6 +37,11 @@ const header = (r: TranslateSuccess): string => {
 };
 
 export const renderTranslation = (r: TranslateSuccess): RenderedPayload => {
+  if (r.alreadyInTarget) {
+    // The text is in the message above, and the panel offers other languages.
+    return { content: `This message is already in ${languageLabel(r.targetLanguage)}.` };
+  }
+
   const h = header(r);
 
   // Long translation → embed path

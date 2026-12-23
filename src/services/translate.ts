@@ -45,6 +45,7 @@ export interface TranslateSuccess {
   readonly detected: boolean;
   readonly originalText: string;
   readonly translatedText: string;
+  readonly alreadyInTarget: boolean; // detected as the target language and unchanged
   readonly billedCharacters: number;
   readonly fromCache: boolean;
 }
@@ -133,6 +134,30 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
     const source = req.sourceLanguage === 'auto' ? undefined : req.sourceLanguage;
     const sourceKey = source ?? 'auto';
 
+    /** The last step for a cached and a fresh translation. Throws PlaceholderIntegrityError. */
+    const finish = (
+      maskedTranslation: string,
+      sourceLanguage: string | null,
+      cost: Pick<TranslateSuccess, 'billedCharacters' | 'fromCache'>,
+    ): TranslateSuccess => {
+      const translatedText = rehydrate(maskedTranslation, originals);
+      return succeed({
+        provider: deps.provider.name,
+        sourceLanguage,
+        targetLanguage: req.targetLanguage,
+        detected: source === undefined,
+        originalText: req.text,
+        translatedText,
+        // Detection alone can be wrong, for example for Russian and Ukrainian.
+        // Then the text changes, and the user should see the translation.
+        alreadyInTarget:
+          source === undefined &&
+          sourceLanguage === req.targetLanguage &&
+          translatedText === req.text,
+        ...cost,
+      });
+    };
+
     // --- Cache lookup ---
     const cacheKey = deps.cache.computeKey({
       provider: deps.provider.name,
@@ -144,18 +169,7 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
     const hit = deps.cache.get(cacheKey);
     if (hit) {
       try {
-        const rehydrated = rehydrate(hit.translated_text, originals);
-        log('info', 'translate.cache_hit', {
-          provider: deps.provider.name,
-          target: req.targetLanguage,
-        });
-        return succeed({
-          provider: deps.provider.name,
-          sourceLanguage: hit.source_language,
-          targetLanguage: req.targetLanguage,
-          detected: sourceKey === 'auto',
-          originalText: req.text,
-          translatedText: rehydrated,
+        return finish(hit.translated_text, hit.source_language, {
           billedCharacters: 0,
           fromCache: true,
         });
@@ -212,9 +226,10 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
 
     // --- Rehydrate + cache store ---
     const unwrapped = fromHtmlPayload(providerResult.translatedText);
-    let translatedText: string;
+    const sourceLanguage = providerResult.detectedLanguage ?? source ?? null;
+    let result: TranslateSuccess;
     try {
-      translatedText = rehydrate(unwrapped, originals);
+      result = finish(unwrapped, sourceLanguage, { billedCharacters: billed, fromCache: false });
     } catch (err: unknown) {
       log('error', 'translate.placeholder_corruption', {
         err: err instanceof PlaceholderIntegrityError ? err.detail : String(err),
@@ -231,7 +246,7 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
       deps.cache.put({
         key: cacheKey,
         provider: deps.provider.name,
-        sourceLanguage: providerResult.sourceLanguage,
+        sourceLanguage,
         targetLanguage: req.targetLanguage,
         maskedText: masked,
         translatedText: unwrapped,
@@ -243,16 +258,7 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
       });
     }
 
-    return succeed({
-      provider: providerResult.provider,
-      sourceLanguage: providerResult.sourceLanguage,
-      targetLanguage: providerResult.targetLanguage,
-      detected: providerResult.detected,
-      originalText: req.text,
-      translatedText,
-      billedCharacters: billed,
-      fromCache: false,
-    });
+    return result;
   };
 };
 

@@ -2,9 +2,6 @@
  * Translation provider interface. The single seam between Discord
  * interaction code and translation backends.
  *
- * `supports()` is intentionally synchronous so provider routing can run
- * before quota reservation without forcing an async hop.
- *
  * Errors are thrown by adapters; the orchestrator classifies and
  * decides refund semantics.
  */
@@ -16,17 +13,12 @@ export interface TranslateInput {
 }
 
 export interface TranslateResult {
-  readonly provider: string;
-  readonly sourceLanguage: string | null; // null if provider returned none
-  readonly targetLanguage: string;
   readonly translatedText: string;
-  readonly detected: boolean; // true if sourceLanguage was auto-detected
-  readonly billedCharacters: number; // characters the provider will bill us for
+  readonly detectedLanguage: string | null; // null if the provider named none
 }
 
 export interface TranslationProvider {
   readonly name: string;
-  supports(input: TranslateInput): boolean;
   translate(input: TranslateInput): Promise<TranslateResult>;
 }
 

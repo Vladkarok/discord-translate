@@ -232,16 +232,18 @@ require_unused_volume
 # Until the new file is complete, a failure leaves the old database as it was.
 # The old WAL must go before the rename: next to the new database it would
 # corrupt it. So its rows are merged into the old database first, and an
-# interruption at any point leaves one complete database. If the merge fails,
-# as for a damaged database, the saved archive still has all of it. The
-# checksum catches a stream that was cut off. deploy.sh looks for the label.
+# interruption at any point leaves one complete database. A failed merge does
+# not stop the restore: a damaged database is a main reason to run it, and the
+# saved archive has all the old files. The checksum catches a stream that was
+# cut off. deploy.sh looks for the label.
 SUM=$(sha256sum < "$STAGE/bot.sqlite")
 MERGE_JS=$(cat <<'JS'
 const Database = require('better-sqlite3');
 try {
   const db = new Database('/data/bot.sqlite', { fileMustExist: true });
-  db.pragma('journal_mode = DELETE');
+  const mode = db.pragma('journal_mode = DELETE', { simple: true });
   db.close();
+  if (mode !== 'delete') process.exitCode = 1;
 } catch {
   process.exitCode = 1;
 }

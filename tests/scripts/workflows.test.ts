@@ -53,7 +53,38 @@ const evaluate = (job: string, run: Run): boolean => {
   );
 };
 
+/** The names declared under `key`, which is indented by `indent` spaces. */
+const declaredNames = (text: string, key: string, indent: number): string[] => {
+  const pad = ' '.repeat(indent);
+  const block = new RegExp(`^${pad}${key}:\\n((?:${pad}  .*\\n)+)`, 'm').exec(text)?.[1] ?? '';
+  return [...block.matchAll(new RegExp(`^${pad}  (\\w+):`, 'gm'))].map(([, name]) => name ?? '');
+};
+
+/** What the deploy step gets as IMAGE_TAG. GitHub turns a missing value into ''. */
+const imageTag = (event: Run['event']): unknown => {
+  const text = /^ {10}IMAGE_TAG: \$\{\{ (.+) \}\}$/m.exec(jobText('deploy'))?.[1];
+  if (!text) throw new Error('IMAGE_TAG not found');
+  const values = (names: string[], prefix: string): Record<string, string> =>
+    Object.fromEntries(names.map((name) => [name, `${prefix} ${name}`]));
+  const dispatched = event === 'workflow_dispatch';
+  // Only declared names have a value, and a dispatch skips the build.
+  const inputs = declaredNames(workflow('deploy.yml'), 'inputs', 4);
+  const outputs = declaredNames(jobText('build'), 'outputs', 4);
+  return (
+    runInNewContext(text, {
+      github: { event_name: event },
+      inputs: dispatched ? values(inputs, 'input') : {},
+      needs: { build: { outputs: dispatched ? {} : values(outputs, 'output') } },
+    }) ?? ''
+  );
+};
+
 describe('deploy workflow', () => {
+  it('deploys the requested tag on a dispatch and the built one on a push', () => {
+    expect(imageTag('workflow_dispatch')).toBe('input image_tag');
+    expect(imageTag('push')).toBe('output image_tag');
+  });
+
   it.each<Run & { readonly deploys: boolean }>([
     { event: 'push', check: 'success', build: 'success', deploys: true },
     { event: 'push', check: 'success', build: 'failure', deploys: false },

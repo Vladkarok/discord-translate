@@ -151,9 +151,10 @@ counters, and cache survive across rebuilds (they live in the
 ./scripts/backup-sqlite.sh ./backups/dt-$(date +%Y%m%d).tgz
 ```
 
-Creates a tar.gz of the named volume's contents. Run from cron daily
-if you care about the friend allowlist + saved preferences. The archive
-also contains the readable translations of the last 30 days, so store it
+Creates a tar.gz with a checked copy of the database. The bot can keep
+running. For a daily cron job that does not fill the disk, see
+[docs/deploy/vps.md](docs/deploy/vps.md#daily-backup). The archive also
+contains the readable translations of the last 30 days, so store it
 somewhere private. If a backup fails, the previous file stays as it was.
 
 ### Restore SQLite
@@ -164,8 +165,9 @@ docker compose down
 docker compose up -d
 ```
 
-The script checks the archive before it changes anything, and refuses to
-run while the bot is up.
+The script checks the database in the archive before it changes anything,
+and refuses to run while the bot is up. It saves the current database to
+`backups/before-restore-<UTC time>.tgz` first, so you can undo the restore.
 
 The bot validates the schema on boot (`CREATE TABLE IF NOT EXISTS`),
 so a restored older snapshot is forward-compatible across normal

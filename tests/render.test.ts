@@ -62,15 +62,16 @@ describe('renderTranslation — embed promotion', () => {
     expect(payload.content).toContain('Translation truncated');
   });
 
-  it('skips the original echo when the 6000-char total embed budget is spent', () => {
+  it('clips the original echo to keep titles and descriptions within 6000 chars', () => {
     const payload = renderTranslation(
       success({ translatedText: 'z'.repeat(5000), originalText: 'o'.repeat(3000) }),
     );
-    const totalDescriptions = payload.embeds!.reduce(
-      (sum, e) => sum + (e.data.description?.length ?? 0),
+    expect(payload.embeds).toHaveLength(2);
+    const total = payload.embeds!.reduce(
+      (sum, { data }) => sum + (data.title?.length ?? 0) + (data.description?.length ?? 0),
       0,
     );
-    expect(totalDescriptions).toBeLessThanOrEqual(6000);
+    expect(total).toBeLessThanOrEqual(6000);
   });
 
   it('keeps content header within 2000 chars', () => {

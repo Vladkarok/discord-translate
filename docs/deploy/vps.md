@@ -81,6 +81,8 @@ The app directory is `DEPLOY_APP_DIR` in `deploy.yml`:
 | `docker-compose.yml` | Replaced by every deploy, with the image tag written into it |
 | `.deployed-tags` | Tags that passed the health check, newest last. The first one is what ran before the file existed |
 | `scripts/` | Backup and restore scripts, replaced by every deploy |
+| `backups/` | Your backups, and the copies that a restore makes of the database it replaces |
+| `.ops.lock` | Stops a deploy, a backup and a restore from running at the same time. Never delete it |
 | `deploy.log` | What Compose printed during the latest deploy. It can quote values from `.env`, so do not share it |
 
 `docker-compose.override.yml` must not be there. It tells Compose to
@@ -88,11 +90,17 @@ build from source, and there is no source.
 
 ### What a deploy does
 
-It pulls the image first. If that fails, the running bot is not touched.
-Then it replaces `docker-compose.yml`, recreates the container, waits up
-to 120 seconds for `bot.ready`, and checks 10 seconds later that the bot
-is still up. A redeploy of the same tag also recreates the container, so
-expect a few seconds of downtime.
+It uploads its files to a new `.deploy-stage.*` directory and then takes
+the lock. If another deploy, a backup or a restore holds the lock for more
+than 180 seconds, the deploy fails and changes nothing. This also covers a
+deploy that still runs on the VPS after its SSH connection dropped.
+
+Next it pulls the image. If this or an earlier step fails, the running bot
+and the live files are not touched. Then it replaces the scripts and
+`docker-compose.yml`, recreates the container and waits up to 120 seconds
+for `bot.ready`. After 10 more seconds it checks that the bot is still up
+and runs the requested image. A redeploy of the same tag also recreates
+the container, so expect a few seconds of downtime.
 
 The bot prints `bot.ready` at every `LOG_LEVEL`. Older images print it
 only at `info` or `debug`, so use one of those before you roll back to

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Fake ssh: runs the remote command locally, as the login shell would.
+# FAKE_MODE=ssh-fails cannot connect for the script itself, only before it.
 set -euo pipefail
 echo "ssh" >> "$FAKE_STATE/calls.log"
+if [ "${FAKE_MODE:-ok}" = ssh-fails ] && [[ "$2" == *"bash -s" ]]; then exit 255; fi
 HOME="$FAKE_HOME" exec bash -c "$2"

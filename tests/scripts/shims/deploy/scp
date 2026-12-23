@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
-# Fake scp: copies to the local path behind "alias:".
+# Fake scp: copies to the local path behind "alias:". FAKE_MODE=scp-cut-off
+# loses the connection during the last file; scp-damages spoils it unnoticed.
 set -euo pipefail
 echo "scp $*" >> "$FAKE_STATE/calls.log"
 args=("$@")
 last=$((${#args[@]} - 1))
 args[last]="${args[last]#*:}"
-exec cp "${args[@]}"
+cp "${args[@]}"
+file="${args[last]}/$(basename "${args[last - 1]}")"
+case "${FAKE_MODE:-ok}" in
+  scp-cut-off)
+    truncate -s 1500 "$file"
+    exit 255
+    ;;
+  scp-damages) echo 'if' >> "$file" ;;
+esac

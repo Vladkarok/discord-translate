@@ -4,6 +4,7 @@
 #   bot.log                       what `docker logs` prints
 #   images                        this repo's local tags, one per line
 #   inspects                      number of health checks since `up`
+# The ID of an image is "sha256:" and its tag.
 # FAKE_MODE picks what the new container does; FAKE_DRAIN_STDIN=1 makes every
 # call except the login read all of its stdin.
 set -euo pipefail
@@ -20,6 +21,8 @@ if [ "$1" = login ]; then
   echo '{"auths":{"fake":{}}}' > "$DOCKER_CONFIG/config.json"
   exit 0
 fi
+# The token must be gone as soon as the login is done.
+find . -name '*token*' >> "$FAKE_STATE/token-after-login"
 if [ "${FAKE_DRAIN_STDIN:-}" = 1 ]; then cat >/dev/null; fi
 
 file_tag() { sed -n 's/^ *image: .*:\([^:]*\)$/\1/p' "$1"; }
@@ -34,7 +37,7 @@ start_container() {
   # that any printed bot log is caught.
   echo '{"level":"info","msg":"translate.success","userId":"FAKE-USER-ID"}' > "$FAKE_STATE/bot.log"
   case "$mode" in
-    ok | crash-after-ready | images-fails) echo '{"level":"info","msg":"bot.ready"}' >> "$FAKE_STATE/bot.log" ;;
+    ok | crash-after-ready | images-fails | wrong-image) echo '{"level":"info","msg":"bot.ready"}' >> "$FAKE_STATE/bot.log" ;;
     ready-long-log)
       echo '{"level":"info","msg":"bot.ready"}' >> "$FAKE_STATE/bot.log"
       yes '{"level":"info","msg":"filler","userId":"FAKE-USER-ID"}' | head -n 50000 >> "$FAKE_STATE/bot.log" || true
@@ -48,6 +51,11 @@ case "$1" in
     # Compose quotes .env values when it cannot parse them.
     echo 'unterminated quoted value "FAKE-ENV-SECRET' >&2
     file=docker-compose.yml
+    if [ "$1" = --project-directory ]; then
+      # Another directory would change the project name, and so the volume.
+      [ "$2" = "$PWD" ]
+      shift 2
+    fi
     if [ "$1" = -f ]; then
       file="$2"
       shift 2
@@ -59,6 +67,11 @@ case "$1" in
           exit 1
         fi
         echo 'Pulled FAKE-ENV-SECRET'
+        # A second deploy can start now, see the test for overlapping deploys.
+        if [ -n "${FAKE_PULL_GATE:-}" ]; then
+          touch "$FAKE_PULL_GATE.reached"
+          while [ ! -e "$FAKE_PULL_GATE" ]; do sleep 0.05; done
+        fi
         file_tag "$file" >> "$FAKE_STATE/images"
         ;;
       up)
@@ -84,11 +97,14 @@ case "$1" in
         put exit 1
       fi
     fi
+    image="sha256:$(get tag)"
+    if [ "$mode" = wrong-image ]; then image=sha256:other; fi
     out="$format"
     out="${out//'{{.State.Status}}'/$(get status)}"
     out="${out//'{{.State.ExitCode}}'/$(get exit)}"
     out="${out//'{{.RestartCount}}'/$(get restarts)}"
     out="${out//'{{.Config.Image}}'/ghcr.io/vladkarok/discord-translate:$(get tag)}"
+    out="${out//'{{.Image}}'/$image}"
     echo "$out"
     ;;
   logs) cat "$FAKE_STATE/bot.log" ;;
@@ -103,6 +119,11 @@ case "$1" in
     mv "$FAKE_STATE/images.new" "$FAKE_STATE/images"
     ;;
   image)
+    if [ "$2" = inspect ]; then
+      grep -qxF "${5##*:}" "$FAKE_STATE/images"
+      echo "sha256:${5##*:}"
+      exit 0
+    fi
     # `docker image prune` reaches beyond this repo; a deploy must not use it.
     touch "$FAKE_STATE/pruned"
     ;;

@@ -197,6 +197,54 @@ describe('rule 3: the latest selection wins', () => {
     expect(session(screen)?.shown).toEqual({ source: 'auto', target: 'fr' });
   });
 
+  it.each<[string, { value: string; action: 'src' | 'tgt'; fault?: () => void; logged?: string }]>([
+    ['same-language warning', { action: 'src', value: 'en' }],
+    [
+      'translation failure',
+      {
+        action: 'tgt',
+        value: 'uk',
+        fault: () => {
+          vi.spyOn(h.provider, 'respond').mockImplementationOnce(() => {
+            throw new ProviderError('transient', 'HTTP 503');
+          });
+        },
+        logged: 'panel.translate_failed',
+      },
+    ],
+    [
+      'unexpected exception',
+      {
+        action: 'tgt',
+        value: 'uk',
+        fault: () => {
+          vi.spyOn(h.cache, 'get').mockImplementationOnce(() => {
+            throw new Error('database is locked');
+          });
+        },
+        logged: 'panel.superseded_click_failed',
+      },
+    ],
+  ])(
+    'drops a %s when overtaken during its last edit',
+    async (_name, { action, value, ...rest }) => {
+      const screen = await openPanel();
+      rest.fault?.();
+      h.held.add('editReply');
+      const older = h.click(screen, action, { value });
+      await flush();
+      const newer = h.click(screen, 'tgt', { value: 'fr' });
+      await flush();
+      h.held.clear();
+      await h.next('editReply').succeed();
+      await Promise.all([older.done, newer.done]);
+
+      expect(older.sent.map((s) => s.method)).toEqual(['deferUpdate', 'editReply']);
+      expect(viewOf(screen).target).toBe('fr');
+      if (rest.logged) expect(logs.map((l) => l.msg)).toContain(rest.logged);
+    },
+  );
+
   it('does not call Google for a click that was overtaken before it was sent', async () => {
     const screen = await openPanel();
     h.held.add('deferUpdate');

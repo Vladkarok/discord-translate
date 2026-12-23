@@ -16,6 +16,7 @@
  *
  * Free tier: 500K characters/month total (Basic + Advanced). Permanent.
  */
+import { z } from 'zod';
 import { SUPPORTED_LANG_CODES } from '../languages.js';
 import { ProviderError, type TranslationProvider } from './types.js';
 
@@ -34,19 +35,22 @@ export interface GoogleProviderOptions {
   readonly timeoutMs?: number; // default 10s
 }
 
-interface GoogleResponse {
-  readonly data?: {
-    readonly translations?: ReadonlyArray<{
-      readonly translatedText?: string;
-      readonly detectedSourceLanguage?: string;
-    }>;
-  };
-  readonly error?: {
-    readonly code?: number;
-    readonly message?: string;
-    readonly status?: string;
-  };
-}
+// One text is sent per request, so only the first translation matters.
+const successSchema = z.object({
+  data: z.object({
+    translations: z.tuple(
+      [
+        z.object({
+          translatedText: z.string().min(1),
+          detectedSourceLanguage: z.string().optional(),
+        }),
+      ],
+      z.unknown(),
+    ),
+  }),
+});
+
+const errorSchema = z.object({ error: z.object({ message: z.string() }) });
 
 export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationProvider => {
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -83,7 +87,7 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
       }, timeoutMs);
 
       let res: Response;
-      let json: GoogleResponse;
+      let json: unknown;
       try {
         // Key travels in a header, not the query string — keeps it out of
         // anything that ever logs a URL.
@@ -98,7 +102,7 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
         });
         // Read the body inside the timeout: fetch resolves at the headers,
         // and a stalled body would otherwise wait without limit.
-        json = (await safeJson(res)) as GoogleResponse;
+        json = await safeJson(res);
       } catch (err: unknown) {
         throw new ProviderError(
           'transient',
@@ -114,10 +118,11 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
         throw classifyHttpError(res.status, json);
       }
 
-      const translation = json.data?.translations?.[0];
-      if (!translation?.translatedText) {
-        throw new ProviderError('unknown', 'google response missing translatedText');
+      const parsed = successSchema.safeParse(json);
+      if (!parsed.success) {
+        throw new ProviderError('unknown', 'google response has no valid translation');
       }
+      const [translation] = parsed.data.data.translations;
 
       const detected = !input.sourceLanguage || input.sourceLanguage === 'auto';
 
@@ -133,8 +138,9 @@ export const createGoogleProvider = (opts: GoogleProviderOptions): TranslationPr
   };
 };
 
-const classifyHttpError = (status: number, json: GoogleResponse): ProviderError => {
-  const msg = json.error?.message ?? `HTTP ${String(status)}`;
+const classifyHttpError = (status: number, json: unknown): ProviderError => {
+  const parsed = errorSchema.safeParse(json);
+  const msg = parsed.success ? parsed.data.error.message : `HTTP ${String(status)}`;
   if (status === 400) {
     // Google answers 400, not 401, for an invalid or expired API key.
     if (/api key/i.test(msg)) {

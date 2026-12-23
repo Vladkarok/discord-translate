@@ -4,8 +4,7 @@
  *   - Resolves the initial target language from the user's saved
  *     preference (owner_prefs for owner, users.target_language for
  *     friends), then Discord locale, then config default.
- *   - After a successful translation, creates a session and attaches
- *     the interactive panel (Source / Target / Swap / Save).
+ *   - Hands a finished translation to the panel, which shows it.
  */
 import { MessageFlags, type MessageContextMenuCommandInteraction } from 'discord.js';
 import { denialMessage, isOwner, resolveAccess } from '../access.js';
@@ -15,9 +14,8 @@ import type { OwnerPrefsRepository } from '../db/owner-prefs.js';
 import type { UsersRepository } from '../db/users.js';
 import { log } from '../logger.js';
 import type { TranslateService } from '../services/translate.js';
-import { renderTranslation } from '../text/render.js';
 import type { SessionStore } from '../sessions/store.js';
-import { paints, panelFor } from './translate-panel.js';
+import { openPanel } from './translate-panel.js';
 
 const LOCALE_TO_ISO: Readonly<Record<string, string>> = {
   'en-US': 'en',
@@ -98,35 +96,5 @@ export const handleTranslate = async (
     return;
   }
 
-  const payload = renderTranslation(outcome);
-  const { id: sessionId, session } = deps.sessions.create({
-    userId: interaction.user.id,
-    originalText: text,
-    currentSource: 'auto',
-    currentTarget: targetLang,
-    selectionRev: 0,
-    shown: { source: 'auto', target: targetLang },
-    shownPayload: payload,
-    shownInDoubt: false,
-    detectedSource: outcome.sourceLanguage,
-    savedTarget: null,
-    panelExpanded: false, // the user opens it via the ⚙ toggle
-  });
-
-  // Queued, because Discord can show the panel before it answers: a click on it
-  // then waits until this edit is known to have worked.
-  await paints.run(sessionId, async () => {
-    try {
-      await interaction.editReply({
-        content: payload.content,
-        embeds: payload.embeds ?? [],
-        components: panelFor(sessionId, session),
-      });
-    } catch (err: unknown) {
-      // The router replaces the message with an error text. Without a session,
-      // no click can paint over that.
-      deps.sessions.delete(sessionId);
-      throw err;
-    }
-  });
+  await openPanel(interaction, text, targetLang, outcome, deps.sessions);
 };

@@ -39,7 +39,11 @@ const header = (r: TranslateSuccess): string => {
 export const renderTranslation = (r: TranslateSuccess): RenderedPayload => {
   if (r.alreadyInTarget) {
     // The text is in the message above, and the panel offers other languages.
-    return { content: `This message is already in ${languageLabel(r.targetLanguage)}.` };
+    // A guess: a message in two languages gets one detected language.
+    const language = languageLabel(r.targetLanguage);
+    return {
+      content: `This message seems to be in ${language} already. If that is wrong, choose its language in the panel below.`,
+    };
   }
 
   const h = header(r);

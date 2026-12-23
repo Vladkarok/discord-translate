@@ -282,7 +282,7 @@ describe('translate service', () => {
   });
 
   describe('text that is already in the target language', () => {
-    const text = 'hi <@123>,\nsee `code`';
+    const text = 'hi <@123>, \n see `code`'; // spaces that HTML does not keep
     const answers =
       (detectedLanguage: string | null, change = (html: string): string => html) =>
       (input: TranslateInput): Promise<TranslateResult> =>

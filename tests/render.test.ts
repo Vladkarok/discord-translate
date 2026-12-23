@@ -58,7 +58,10 @@ describe('renderTranslation — already in the target language', () => {
         translatedText: text,
       }),
     );
-    expect(payload).toEqual({ content: 'This message is already in Ukrainian.' });
+    expect(payload).toEqual({
+      content:
+        'This message seems to be in Ukrainian already. If that is wrong, choose its language in the panel below.',
+    });
   });
 });
 

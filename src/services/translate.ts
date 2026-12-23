@@ -153,7 +153,7 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
         alreadyInTarget:
           source === undefined &&
           sourceLanguage === req.targetLanguage &&
-          translatedText === req.text,
+          collapseSpace(translatedText) === collapseSpace(req.text),
         ...cost,
       });
     };
@@ -261,6 +261,9 @@ export const createTranslateService = (deps: TranslateServiceDeps) => {
     return result;
   };
 };
+
+/** Spaces around line breaks do not survive the trip through HTML. */
+const collapseSpace = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 export type TranslateService = ReturnType<typeof createTranslateService>;
 

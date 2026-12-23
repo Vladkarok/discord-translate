@@ -12,6 +12,7 @@
  * hits the cache.
  */
 import { randomUUID } from 'node:crypto';
+import type { RenderedPayload } from '../text/render.js';
 
 export interface LanguagePair {
   readonly source: string; // 'auto' or a supported code
@@ -25,7 +26,8 @@ export interface TranslationSession {
   readonly currentTarget: string;
   readonly selectionRev: number; // +1 per Source, Target or Swap click
   readonly shown: LanguagePair; // the translation on screen
-  readonly shownInDoubt: boolean; // a newer one was sent, but its edit failed
+  readonly shownPayload: RenderedPayload; // its text, to put back when in doubt
+  readonly shownInDoubt: boolean; // an edit of the text failed; it may be on screen
   readonly detectedSource: string | null; // from the last auto-detected result
   readonly savedTarget: string | null; // saved as default from this panel
   readonly panelExpanded: boolean; // false → show only the toggle; true → show selects + buttons

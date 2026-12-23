@@ -226,7 +226,7 @@ describe('rule 3: the latest selection wins', () => {
       },
     ],
   ])(
-    'drops a %s when overtaken during its last edit',
+    'drops a stale %s when overtaken during its last edit',
     async (_name, { action, value, ...rest }) => {
       const screen = await openPanel();
       rest.fault?.();
@@ -400,21 +400,87 @@ describe('rules 7 and 8: failures leave the last good translation', () => {
     expect(followUps(click)).toEqual([GENERIC]);
   });
 
-  it('translates again, not just repaints, once an edit was left in doubt', async () => {
-    const screen = await openPanel();
-    h.held.add('editReply');
-    const click = h.click(screen, 'tgt', { value: 'uk' });
-    await flush();
-    await h.next('editReply').loseResponse();
-    h.held.clear();
-    await h.next('editReply').succeed();
-    await click.done;
-    expect(screen.content).toContain('result auto-uk'); // under menus that say English
+  describe('when Discord applies a translation but its answer is lost', () => {
+    /** Picks Ukrainian over a long English translation, which uses embeds. */
+    const loseEdit = async () => {
+      const respond = h.provider.respond;
+      h.provider.respond = (input) => ({ ...respond(input), translatedText: 'z'.repeat(1600) });
+      const screen = await openPanel();
+      h.provider.respond = respond;
+      const before = structuredClone(screen);
+      expect(before.embeds).toHaveLength(2);
+      h.held.add('editReply');
+      const click = h.click(screen, 'tgt', { value: 'uk' });
+      await flush();
+      const lose = async (): Promise<void> => {
+        await h.next('editReply').loseResponse();
+        expect(screen.content).toContain('result auto-uk');
+      };
+      return { screen, before, click, lose };
+    };
 
-    await h.click(screen, 'src', { value: 'en' }).done;
-    await h.click(screen, 'src', { value: 'auto' }).done;
-    expect(screen.content).toContain('result auto-en');
-    expect(viewOf(screen)).toMatchObject({ source: 'auto', target: 'en' });
+    it('puts the text back together with the menus', async () => {
+      const { screen, before, click, lose } = await loseEdit();
+      await lose();
+      h.held.clear();
+      await h.next('editReply').succeed();
+      await click.done;
+      expectRolledBack(screen, before);
+      expect(followUps(click)).toEqual([GENERIC]);
+
+      // No longer in doubt: back to repainting the controls alone.
+      const hide = h.click(screen, 'hide');
+      await hide.done;
+      expect(edits(hide).map((e) => Object.keys(e.payload))).toEqual([['components']]);
+    });
+
+    it.each([
+      ['sv', undefined, { target: 'en', saveLabel: 'Saved: EN' }],
+      ['show', undefined, { target: 'en' }],
+      ['hide', undefined, { expanded: false }],
+      ['src', 'en', { source: 'en', target: 'en' }],
+      ['tgt', 'en', { source: 'auto', target: 'en' }],
+    ] as const)('repairs the text on %s %s if that fails too', async (action, value, view) => {
+      const { screen, before, click, lose } = await loseEdit();
+      await lose();
+      h.held.clear();
+      await h.next('editReply').fail();
+      await click.done;
+      expect(screen.content).toContain('result auto-uk');
+
+      await h.click(screen, action, value === undefined ? {} : { value }).done;
+      expect(screen).toMatchObject({ content: before.content, embeds: before.embeds });
+      expect(viewOf(screen)).toMatchObject(view);
+      if (action === 'sv') expect(h.ownerPrefs.get().target_language).toBe('en');
+      expect(h.providerCalls).toHaveLength(2);
+    });
+
+    it('leaves the repair to a newer selection, even one that fails', async () => {
+      const { screen, before, click, lose } = await loseEdit();
+      h.held.add('providerCall');
+      const newer = h.click(screen, 'tgt', { value: 'fr' });
+      await lose();
+      h.held.delete('editReply');
+      await failTranslation();
+      await Promise.all([click.done, newer.done]);
+      expect(click.sent.map((s) => s.method)).toEqual(['deferUpdate', 'editReply']);
+      expectRolledBack(screen, before);
+    });
+
+    it('brings the first translation back from under the error text', async () => {
+      h.held.add('editReply');
+      const { screen, done } = h.translate();
+      await flush();
+      await h.next('editReply').loseResponse();
+      h.held.clear();
+      await h.next('editReply').succeed();
+      await done;
+      expect(screen.content).toBe(GENERIC);
+
+      await h.click(screen, 'show').done;
+      expect(screen.content).toContain('result auto-en');
+      expect(viewOf(screen)).toMatchObject({ expanded: true, target: 'en' });
+    });
   });
 
   it('rolls back when Discord rejects the acknowledgement', async () => {
@@ -696,17 +762,18 @@ describe('idle invariant', () => {
       }
       const op = pick(h.pending);
       const fails = next() < 0.15;
-      trace.push(`${op.kind} ${fails ? 'fails' : 'succeeds'}`);
+      const loses = fails && op.kind === 'editReply' && next() < 0.5;
+      trace.push(`${op.kind} ${loses ? 'loses its answer' : fails ? 'fails' : 'succeeds'}`);
       if (fails) {
         failures++;
         if (op.kind !== 'providerCall') discordFailures++;
       }
-      await (fails ? op.fail() : op.succeed());
+      await (loses ? op.loseResponse() : fails ? op.fail() : op.succeed());
       expect(h.pending.filter((p) => p.kind === 'editReply').length).toBeLessThanOrEqual(1);
     }
     await Promise.all(running.map((r) => r.done));
 
-    // A lost edit cannot repair itself; the next click has to.
+    // A failed edit cannot repair itself; the next click has to.
     h.held.clear();
     if (discordFailures > 0) await h.click(screen, 'show').done;
 

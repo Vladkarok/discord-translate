@@ -15,8 +15,11 @@
  *     session at that moment. `shown`, the pair whose translation is on
  *     screen, is only read or written inside a queued job; read outside, it
  *     could be out of date by the time the edit is sent.
- *   - Only a finished translation writes content. Everything else repaints
+ *   - Only a finished translation writes new content. Everything else repaints
  *     the components, so an error never replaces a good translation.
+ *   - Discord can apply an edit whose answer is lost. After a failed edit of
+ *     the content the screen is therefore in doubt (`shownInDoubt`), and every
+ *     repaint also sends the text of `shown` until one of them succeeds.
  *   - A failed click puts the selection back to `shown`.
  */
 import {
@@ -223,14 +226,24 @@ const paintTranslation = async (
     throw err;
   }
   // A newer click may have arrived meanwhile; this is on screen regardless.
-  deps.sessions.update(sessionId, { shown: pair, shownInDoubt: false });
+  deps.sessions.update(sessionId, { shown: pair, shownPayload: payload, shownInDoubt: false });
 };
 
-/** Queued jobs only: brings the controls in line with the session. */
+/**
+ * Queued jobs only: brings the controls in line with the session, and the text
+ * too when it is in doubt.
+ */
 const repaint = async ({ interaction, sessionId, deps }: Click): Promise<void> => {
   const session = deps.sessions.get(sessionId);
   if (!session) return;
-  await interaction.editReply({ components: panelFor(sessionId, session) });
+  const components = panelFor(sessionId, session);
+  if (!session.shownInDoubt) {
+    await interaction.editReply({ components });
+    return;
+  }
+  const { content, embeds = [] } = session.shownPayload;
+  await interaction.editReply({ content, embeds, components });
+  deps.sessions.update(sessionId, { shownInDoubt: false });
 };
 
 /**
@@ -271,7 +284,6 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 
 const isShown = (session: TranslationSession | undefined, pair: LanguagePair): boolean =>
   session !== undefined &&
-  !session.shownInDoubt &&
   session.shown.source === pair.source &&
   session.shown.target === pair.target;
 

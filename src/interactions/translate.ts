@@ -98,6 +98,7 @@ export const handleTranslate = async (
     return;
   }
 
+  const payload = renderTranslation(outcome);
   const { id: sessionId, session } = deps.sessions.create({
     userId: interaction.user.id,
     originalText: text,
@@ -105,16 +106,23 @@ export const handleTranslate = async (
     currentTarget: targetLang,
     selectionRev: 0,
     shown: { source: 'auto', target: targetLang },
+    shownPayload: payload,
     shownInDoubt: false,
     detectedSource: outcome.sourceLanguage,
     savedTarget: null,
     panelExpanded: false, // the user opens it via the ⚙ toggle
   });
 
-  const payload = renderTranslation(outcome);
-  await interaction.editReply({
-    content: payload.content,
-    embeds: payload.embeds ?? [],
-    components: panelFor(sessionId, session),
-  });
+  try {
+    await interaction.editReply({
+      content: payload.content,
+      embeds: payload.embeds ?? [],
+      components: panelFor(sessionId, session),
+    });
+  } catch (err: unknown) {
+    // If Discord applied it, the router's error text goes above a working
+    // panel. The next click then has to put the translation back.
+    deps.sessions.update(sessionId, { shownInDoubt: true });
+    throw err;
+  }
 };

@@ -89,15 +89,19 @@ describe('createGoogleProvider — response handling', () => {
     ['no translatedText', { data: { translations: [{}] } }],
     ['an empty translatedText', { data: { translations: [{ translatedText: '' }] } }],
     ['a translatedText that is not text', { data: { translations: [{ translatedText: 42 }] } }],
-    [
-      'a detected language that is not text',
-      { data: { translations: [{ translatedText: 'hello', detectedSourceLanguage: 7 }] } },
-    ],
   ])('throws unknown when the body is or has %s', async (_name, body) => {
     const { provider } = providerWith(200, body);
     const attempt = provider.translate({ text: 'a', targetLanguage: 'en' });
     await expect(attempt).rejects.toBeInstanceOf(ProviderError);
     await expect(attempt).rejects.toMatchObject({ kind: 'unknown' });
+  });
+
+  it.each([7, null])('keeps the translation when the detected language is %s', async (language) => {
+    const { provider } = providerWith(200, {
+      data: { translations: [{ translatedText: 'hello', detectedSourceLanguage: language }] },
+    });
+    const result = await provider.translate({ text: 'a', targetLanguage: 'en' });
+    expect(result).toMatchObject({ translatedText: 'hello', sourceLanguage: null });
   });
 
   it.each([

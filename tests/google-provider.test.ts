@@ -81,11 +81,23 @@ describe('createGoogleProvider — response handling', () => {
     });
   });
 
-  it('throws unknown when translatedText is missing', async () => {
-    const { provider } = providerWith(200, { data: { translations: [{}] } });
-    await expect(provider.translate({ text: 'a', targetLanguage: 'en' })).rejects.toMatchObject({
-      kind: 'unknown',
-    });
+  it.each([
+    ['null', null],
+    ['a string', 'ok'],
+    ['no translations', { data: { translations: [] } }],
+    ['a null translation', { data: { translations: [null] } }],
+    ['no translatedText', { data: { translations: [{}] } }],
+    ['an empty translatedText', { data: { translations: [{ translatedText: '' }] } }],
+    ['a translatedText that is not text', { data: { translations: [{ translatedText: 42 }] } }],
+    [
+      'a detected language that is not text',
+      { data: { translations: [{ translatedText: 'hello', detectedSourceLanguage: 7 }] } },
+    ],
+  ])('throws unknown when the body is or has %s', async (_name, body) => {
+    const { provider } = providerWith(200, body);
+    const attempt = provider.translate({ text: 'a', targetLanguage: 'en' });
+    await expect(attempt).rejects.toBeInstanceOf(ProviderError);
+    await expect(attempt).rejects.toMatchObject({ kind: 'unknown' });
   });
 
   it.each([
@@ -97,6 +109,7 @@ describe('createGoogleProvider — response handling', () => {
     [403, { error: { message: 'User Rate Limit Exceeded' } }, 'rate_limited'],
     [403, { error: { message: 'Quota exceeded for quota metric' } }, 'rate_limited'],
     [429, {}, 'rate_limited'],
+    [429, null, 'rate_limited'],
     [500, {}, 'transient'],
     [503, {}, 'transient'],
     [418, {}, 'unknown'],
